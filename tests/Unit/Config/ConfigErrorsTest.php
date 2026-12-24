@@ -28,7 +28,6 @@ final class ConfigErrorsTest extends TestCase
     public function testDocumentedKeysAreKnown(): void
     {
         $data = require dirname(__DIR__, 3) . '/core/components/mxmigrations/docs/config.example.php';
-        unset($data['sql_errors_paths']);
 
         self::assertSame([], (new ProjectConfig($data, '/site'))->getWarnings());
     }

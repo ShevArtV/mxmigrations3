@@ -64,12 +64,13 @@ class CallableMigration
         } catch (\Throwable $e) {
             $error = $e;
         }
+        $lost = ob_get_level() <= $level;
         $output = '';
         while (ob_get_level() > $level) {
             $output = (string)ob_get_clean() . $output;
         }
         $error = $this->finish($error);
-        foreach ($this->warnings($error) as $warning) {
+        foreach ($this->warnings($error, $lost) as $warning) {
             $output .= PHP_EOL . '[WARN] ' . $warning;
         }
         if ($error !== null) {
@@ -125,9 +126,13 @@ class CallableMigration
     }
 
     /** @return array<int, string> */
-    private function warnings(?\Throwable $error): array
+    private function warnings(?\Throwable $error, bool $outputLost): array
     {
         $warnings = $this->watch->getWarnings();
+        if ($outputLost) {
+            $warnings[] = 'Миграция закрыла буфер вывода раннера (ob_end_clean, ob_end_flush): '
+                . 'часть её вывода в журнал не попала.';
+        }
         if ($error !== null) {
             $warnings = array_diff($warnings, [$error->getMessage()]);
         }

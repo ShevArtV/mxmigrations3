@@ -41,6 +41,16 @@ class SafetyTest extends CliTestCase
         self::assertSame($ending === '' ? 'applied' : 'failed', $this->statuses()['20260101_0001__a.php']);
     }
 
+    public function testLostOutputIsReported(): void
+    {
+        $this->migration('20260101_0001__a.php', 'echo 1; ob_end_clean(); echo 2;');
+        $this->migration('20260101_0002__b.php', 'ob_start(); echo 3; ob_end_flush();');
+
+        $this->assertCode(0, $this->mx('up'));
+        self::assertStringContainsString('[WARN] Миграция закрыла буфер вывода', $this->output('20260101_0001__a.php'));
+        self::assertSame('3', $this->output('20260101_0002__b.php'));
+    }
+
     public function testMissingFilesAreReportedByUp(): void
     {
         $path = $this->migration('20260101_0001__a.php', '');
