@@ -14,8 +14,11 @@ namespace MxMigrations\Cli;
  */
 class UserCheck
 {
-    /** @param int|null $uid пользователь процесса; null — определить */
-    public static function assert(string $cacheDir, ?int $uid = null): void
+    /**
+     * @param string   $core каталог core; владелец — у его cache, а пока кэша нет — у него самого
+     * @param int|null $uid пользователь процесса; null — определить
+     */
+    public static function assert(string $core, ?int $uid = null): void
     {
         if ($uid === null) {
             if (!function_exists('posix_geteuid')) {
@@ -23,17 +26,18 @@ class UserCheck
             }
             $uid = posix_geteuid();
         }
-        $owner = is_dir($cacheDir) ? @fileowner($cacheDir) : false;
+        $dir = is_dir($core . '/cache') ? $core . '/cache' : $core;
+        $owner = is_dir($dir) ? @fileowner($dir) : false;
         if ($owner === false || $owner === $uid) {
             return;
         }
 
         throw new UsageException(sprintf(
-            'Раннер запущен от пользователя %s, а кэш MODX (%s) принадлежит %s: сайт не сможет работать с файлами, '
+            'Раннер запущен от пользователя %s, а каталог MODX (%s) принадлежит %s: сайт не сможет работать с файлами, '
             . 'которые создаст раннер. Запустите команду через sudo -u %s либо добавьте --allow-any-user. '
             . 'Отключить проверку совсем — check_user => false в конфиге.',
             self::name($uid),
-            $cacheDir,
+            $dir,
             self::name($owner),
             self::name($owner)
         ));

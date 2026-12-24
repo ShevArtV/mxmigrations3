@@ -5,6 +5,9 @@ namespace MxMigrations\Tests\Integration;
 /** Сборка классов модели и таблицы по схеме. */
 final class ModelBuildTest extends CliTestCase
 {
+    private const NAMED = '<?xml version="1.0"?><model package="Mxmt\\Model" baseClass="xPDO\\Om\\xPDOObject" platform="mysql" version="3.0">'
+        . '<object class="%s" table="mxmt_named" extends="xPDO\\Om\\xPDOSimpleObject"/></model>';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -48,6 +51,9 @@ final class ModelBuildTest extends CliTestCase
     {
         return [
             'без объектов' => ['<?xml version="1.0"?><model package="Mxmt\\Model" baseClass="xPDO\\Om\\xPDOObject" platform="mysql" version="3.0"/>'],
+            'имя класса с путём' => [str_replace('%s', '../Escaped', self::NAMED)],
+            'имя класса с кодом' => [str_replace('%s', 'A{}', self::NAMED)],
+            'имя таблицы с кавычкой' => [str_replace('mxmt_named', 'mxmt`named', str_replace('%s', 'Named', self::NAMED))],
             'битый XML' => ['<?xml version="1.0"?><model package="Mxmt\\Model"><object'],
         ];
     }

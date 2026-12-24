@@ -126,9 +126,11 @@ class BuiltinTemplatesTest extends TestCase
             return eval('return ' . $match[1] . ';');
         };
 
-        self::assertSame(['null', 'default', 'on update', 'auto_increment', 'comment'], $keep('BIGINT'));
-        self::assertSame(['on update', 'auto_increment', 'comment'], $keep('INT NOT NULL DEFAULT 0'));
-        self::assertSame(['null', 'on update', 'auto_increment', 'comment', 'charset'], $keep('VARCHAR(10) DEFAULT NULL'));
+        self::assertSame(['unsigned', 'null', 'default', 'auto_increment', 'comment'], $keep('BIGINT'));
+        self::assertSame(['unsigned', 'auto_increment', 'comment'], $keep('INT NOT NULL DEFAULT 0'));
+        self::assertSame(['null', 'comment', 'charset'], $keep('VARCHAR(10) DEFAULT NULL'));
+        self::assertSame(['null', 'default', 'on update', 'comment'], $keep('DATETIME'));
+        self::assertSame(['null', 'comment', 'charset'], $keep('TEXT'), 'у TEXT значения по умолчанию нет');
         self::assertContains('comment', $keep("VARCHAR(20) DEFAULT 'comment'"), 'слово внутри значения — не свойство');
     }
 

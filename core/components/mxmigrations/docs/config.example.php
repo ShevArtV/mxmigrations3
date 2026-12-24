@@ -12,6 +12,7 @@ return [
     'label_timezone' => 'Europe/Moscow',
     // Строгость. Здесь значения по умолчанию, ключи можно не указывать; описание — в README.
     'sql_errors' => 'direct',        // direct | all | off
+    'sql_errors_paths' => [],        // каталоги кода проекта, ошибки SQL в котором останавливают прогон
     'legacy_web_guard' => 'require', // require | ignore
     'rename_by_content' => 'always', // always | missing | never
     'unknown_rename' => 'error',     // error | run

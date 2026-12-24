@@ -21,13 +21,15 @@ final class ModelBuilder
     /** @return array{added: array<int, string>, changed: array<int, string>, removed: array<int, string>} */
     public function build(string $schemaPath, string $modelPath, bool $apply): array
     {
+        /* Имена из схемы становятся путями: сначала проверка, потом сборка. */
+        $schema = new SchemaDocument($schemaPath);
         $root = sys_get_temp_dir() . '/mxmigrations-model-' . getmypid() . '-' . bin2hex(random_bytes(4));
         try {
             if (!@mkdir($root, 0775, true) && !is_dir($root)) { throw new \RuntimeException('Не удалось создать ' . $root); }
             $manager = $this->modx->getManager();
             $generator = $manager ? $manager->getGenerator() : null;
             if (!$generator) { throw new \RuntimeException('xPDO generator недоступен.'); }
-            $package = (new SchemaDocument($schemaPath))->getPackage();
+            $package = $schema->getPackage();
             $parts = array_values(array_filter(explode('\\', trim($package, '\\'))));
             $relative = array_pop($parts) ?: '';
             $namespacePrefix = implode('\\', $parts);

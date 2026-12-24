@@ -15,6 +15,8 @@ use MxMigrations\Core\MigrationRecord;
 class JournalStore implements JournalInterface
 {
     private const NO_SUCH_TABLE = '42S02';
+    /** ER_LOCK_WAIT_TIMEOUT: таблица журнала занята другим соединением. */
+    private const LOCK_TIMEOUT = 1205;
 
     private \PDO $pdo;
     private string $table;
@@ -74,6 +76,14 @@ class JournalStore implements JournalInterface
         try {
             $this->write($data);
         } catch (\PDOException $e) {
+            if ((int)($e->errorInfo[1] ?? 0) === self::LOCK_TIMEOUT) {
+                throw new \RuntimeException(
+                    'Журнал занят другим соединением, запись о миграции ' . $record->getName() . ' ('
+                    . $record->getStatus() . ') не сделана. Найдите блокировку в SHOW FULL PROCESSLIST.',
+                    0,
+                    $e
+                );
+            }
             /* Результат миграции важнее её вывода: не записался текст — пишем без него. */
             $data['output'] = '[вывод не записан: ' . $e->getMessage() . ']';
             try {

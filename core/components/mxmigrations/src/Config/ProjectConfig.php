@@ -24,13 +24,16 @@ final class ProjectConfig
     /** @var array<int, string> */
     private array $autoload;
     private RunPolicy $policy;
+    /** @var array<int, string> */
+    private array $warnings;
 
     /** @param array<string, mixed> $data */
     public function __construct(array $data, string $baseDir)
     {
-        $this->id = $this->identifier((string)($data['id'] ?? ''), 'id');
-        $this->migrationsPath = $this->path((string)($data['migrations_path'] ?? ''), $baseDir);
-        $this->modxRoot = $this->path((string)($data['modx_root'] ?? $baseDir), $baseDir);
+        $this->warnings = ConfigKeys::warnings($data);
+        $this->id = $this->identifier($this->string($data, 'id'), 'id');
+        $this->migrationsPath = $this->path($this->string($data, 'migrations_path'), $baseDir, 'migrations_path');
+        $this->modxRoot = $this->path($this->string($data, 'modx_root', $baseDir), $baseDir, 'modx_root');
         $this->models = [];
         foreach ((array)($data['models'] ?? []) as $name => $model) {
             if (!is_array($model)) {
@@ -39,38 +42,47 @@ final class ProjectConfig
             $name = $this->identifier((string)$name, 'models');
             $this->models[$name] = new ModelConfig(
                 $name,
-                $this->path((string)($model['schema_path'] ?? ''), $baseDir),
-                $this->path((string)($model['model_path'] ?? ''), $baseDir),
+                $this->path($this->string($model, 'schema_path'), $baseDir, 'models.' . $name . '.schema_path'),
+                $this->path($this->string($model, 'model_path'), $baseDir, 'models.' . $name . '.model_path'),
                 !empty($model['overlay'])
             );
         }
-        $this->order = (string)($data['order'] ?? self::ORDER_ALLOW);
+        $this->order = $this->string($data, 'order', self::ORDER_ALLOW);
         if (!in_array($this->order, [self::ORDER_ALLOW, self::ORDER_STRICT], true)) {
             throw new \InvalidArgumentException("order должен быть 'allow' или 'strict'.");
         }
-        $this->labelTimezone = (string)($data['label_timezone'] ?? \MxMigrations\Core\MigrationWriter::DEFAULT_TIMEZONE);
+        $this->labelTimezone = $this->string($data, 'label_timezone', \MxMigrations\Core\MigrationWriter::DEFAULT_TIMEZONE);
         $this->recipeProviders = array_values(array_map('strval', (array)($data['recipe_providers'] ?? [])));
-        $this->autoload = [];
-        foreach ((array)($data['autoload'] ?? []) as $path) {
-            $this->autoload[] = $this->path((string)$path, $baseDir);
-        }
-        $this->policy = new RunPolicy($data);
+        $this->autoload = $this->paths($data, 'autoload', $baseDir);
+        $this->policy = new RunPolicy(array_merge($data, ['sql_errors_paths' => $this->paths($data, 'sql_errors_paths', $baseDir)]));
     }
 
     public static function fromFile(string $path): self
     {
         $real = realpath($path);
         if ($real === false || !is_file($real)) {
-            throw new \RuntimeException('Конфиг миграций не найден: ' . $path);
+            throw new \InvalidArgumentException('Конфиг миграций не найден: ' . $path);
         }
-        $data = require $real;
+        try {
+            $data = require $real;
+        } catch (\Throwable $e) {
+            throw new \InvalidArgumentException(sprintf(
+                'Конфиг миграций %s не прочитан: %s (%s:%d)',
+                $real,
+                $e->getMessage(),
+                basename($e->getFile()),
+                $e->getLine()
+            ), 0, $e);
+        }
         if (!is_array($data)) {
-            throw new \RuntimeException('Конфиг миграций должен возвращать массив: ' . $real);
+            throw new \InvalidArgumentException('Конфиг миграций должен возвращать массив: ' . $real);
         }
 
         return new self($data, dirname($real));
     }
 
+    /** @return array<int, string> замечания к самому конфигу */
+    public function getWarnings(): array { return $this->warnings; }
     public function getId(): string { return $this->id; }
     public function getMigrationsPath(): string { return $this->migrationsPath; }
     public function getJournalTable(): string { return $this->id . '_migrations'; }
@@ -105,16 +117,46 @@ final class ProjectConfig
     private function identifier(string $value, string $key): string
     {
         if (!preg_match('~^[a-zA-Z][a-zA-Z0-9_]*$~', $value)) {
-            throw new \InvalidArgumentException($key . ' должен содержать только латиницу, цифры и подчёркивание.');
+            throw new \InvalidArgumentException($value === '' ? 'Не задан ' . $key . ' в конфиге.'
+                : $key . ' должен содержать только латиницу, цифры и подчёркивание.');
         }
 
         return $value;
     }
 
-    private function path(string $path, string $baseDir): string
+    /** @param array<string, mixed> $data */
+    private function string(array $data, string $key, string $default = ''): string
+    {
+        $value = $data[$key] ?? $default;
+        if (!is_string($value)) {
+            throw new \InvalidArgumentException($key . ' в конфиге — строка, а не ' . gettype($value) . '.');
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     *
+     * @return array<int, string>
+     */
+    private function paths(array $data, string $key, string $baseDir): array
+    {
+        $paths = [];
+        foreach ((array)($data[$key] ?? []) as $path) {
+            if (!is_string($path)) {
+                throw new \InvalidArgumentException($key . ' в конфиге — список путей.');
+            }
+            $paths[] = $this->path($path, $baseDir, $key);
+        }
+
+        return $paths;
+    }
+
+    private function path(string $path, string $baseDir, string $key): string
     {
         if ($path === '') {
-            throw new \InvalidArgumentException('Путь в конфиге не может быть пустым.');
+            throw new \InvalidArgumentException('Не задан путь ' . $key . ' в конфиге.');
         }
         if ($path[0] !== '/') {
             $path = $baseDir . '/' . $path;

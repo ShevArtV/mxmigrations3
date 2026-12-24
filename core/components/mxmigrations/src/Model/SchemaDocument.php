@@ -20,6 +20,7 @@ final class SchemaDocument
         if (!@$this->document->loadXML($contents)) {
             throw new \RuntimeException('Некорректный XML в схеме: ' . $path);
         }
+        $this->assertNames($path);
     }
 
     public function getPackage(): string
@@ -41,55 +42,135 @@ final class SchemaDocument
     /** @param array<string, mixed> $change */
     public function apply(array $change): void
     {
-        $class = $this->classForTable((string)($change['table'] ?? '')) ?: (string)$change['class'];
-        $object = $this->object($class);
-        $recipe = (string)$change['recipe'];
-        if ($recipe === 'add-column' || $recipe === 'modify-column') {
-            $column = (string)$change['column'];
-            $field = $this->field($object, $column);
-            $phptype = $field ? $field->getAttribute('phptype') : null;
-            $attributes = (new SqlFieldDefinition())->parse($column, (string)$change['type'], $phptype ?: null);
-            if ($field && $field->hasAttribute('index')) {
-                $attributes['index'] = $field->getAttribute('index');
-            }
-            if (!$field) {
-                $field = $this->document->createElement('field');
-                $this->insertBeforeMetadata($object, $field);
-            }
-            $this->replaceAttributes($field, $attributes);
-            return;
-        }
-        if ($recipe === 'drop-column') {
-            $field = $this->field($object, (string)$change['column']);
-            if ($field) {
-                $object->removeChild($field);
-            }
-            return;
-        }
-        if ($recipe === 'add-index') {
-            $this->removeIndex($object, (string)$change['name']);
-            $index = $this->document->createElement('index');
-            $index->setAttribute('alias', (string)$change['name']);
-            $index->setAttribute('name', (string)$change['name']);
-            $index->setAttribute('primary', 'false');
-            $index->setAttribute('unique', !empty($change['unique']) ? 'true' : 'false');
-            $index->setAttribute('type', 'BTREE');
-            foreach ((array)$change['columns'] as $column) {
-                if (!$this->field($object, (string)$column)) {
-                    throw new \RuntimeException('Колонки ' . $column . ' нет у объекта ' . $class . '.');
+        $object = $this->object($this->classForTable((string)($change['table'] ?? '')) ?: (string)$change['class']);
+        $indexes = new SchemaIndexes($object);
+        switch ((string)$change['recipe']) {
+            case 'add-column':
+            case 'modify-column':
+                $this->applyColumn($object, $change);
+                break;
+            case 'drop-column':
+                $field = $this->field($object, (string)$change['column']);
+                if ($field) {
+                    $object->removeChild($field);
                 }
-                $node = $this->document->createElement('column');
-                $node->setAttribute('key', (string)$column);
-                $node->setAttribute('length', '');
-                $node->setAttribute('collation', 'A');
-                $node->setAttribute('null', 'false');
-                $index->appendChild($node);
-            }
-            $this->insertBeforeRelations($object, $index);
+                $indexes->removeColumn((string)$change['column']);
+                break;
+            case 'add-index':
+                $columns = [];
+                foreach (IndexDefinition::columns((array)$change['columns']) as $column => $length) {
+                    $columns[$column] = ['length' => $length, 'null' => $this->isNullable($object, (string)$column)];
+                }
+                $indexes->add((string)$change['name'], $columns, !empty($change['unique']));
+                break;
+            case 'drop-index':
+                $indexes->remove((string)$change['name']);
+        }
+    }
+
+    /**
+     * Можно ли по изменению узнать, какой станет колонка: у поля, которого нет в схеме,
+     * свойства, о которых определение молчит, взять неоткуда.
+     *
+     * @param array<string, mixed> $change
+     */
+    public function assertDescribes(array $change): void
+    {
+        $object = $this->object((string)$change['class']);
+        if ($change['recipe'] !== 'modify-column' || $this->field($object, (string)$change['column'])) {
             return;
         }
-        if ($recipe === 'drop-index') {
-            $this->removeIndex($object, (string)$change['name']);
+        $unknown = array_intersect((new SqlColumnDefinition((string)$change['type']))->getUnspecified(), ['null', 'default']);
+        if ($unknown) {
+            throw new \RuntimeException('Поля ' . $change['column'] . ' нет у объекта ' . $change['class'] . ' в схеме, и по --type не видно: '
+                . implode(', ', $unknown) . '. Добавьте поле в схему таким, какое оно в базе, или назовите эти свойства в --type.');
+        }
+    }
+
+    /** @param array<string, mixed> $change */
+    private function applyColumn(\DOMElement $object, array $change): void
+    {
+        $column = (string)$change['column'];
+        $definition = new SqlColumnDefinition((string)$change['type']);
+        $field = $this->field($object, $column);
+        if (!$field) {
+            $field = $this->document->createElement('field');
+            $field->setAttribute('key', $column);
+            $this->insertBeforeMetadata($object, $field);
+        }
+        $current = [];
+        foreach ($field->attributes as $attribute) {
+            $current[$attribute->nodeName] = $attribute->nodeValue;
+        }
+        $attributes = (new SqlFieldDefinition())->merge($current, $definition, $change['recipe'] === 'add-column');
+        foreach (array_keys(array_diff_key($current, $attributes)) as $name) {
+            $field->removeAttribute((string)$name);
+        }
+        foreach ($attributes as $name => $value) {
+            $field->setAttribute($name, $value);
+        }
+
+        $indexes = new SchemaIndexes($object);
+        $nullable = $this->isNullable($object, $column);
+        $indexes->setNullable($column, $nullable);
+        foreach (['primary' => 'PRIMARY', 'unique' => $column] as $property => $name) {
+            if ($definition->has($property)) {
+                $indexes->add($name, [$column => ['length' => 0, 'null' => $nullable]], true, $property === 'primary');
+            }
+        }
+    }
+
+    /** Поле может быть описано у родителя: в этой же схеме или в базовом классе xPDO. */
+    private function isNullable(\DOMElement $object, string $column): bool
+    {
+        $class = $object->getAttribute('class');
+        $seen = [];
+        while (true) {
+            $field = $this->field($object, $column);
+            if ($field) {
+                return !in_array(strtolower($field->getAttribute('null')), ['false', '0'], true);
+            }
+            $seen[] = $object->getAttribute('class');
+            $parent = ltrim($object->getAttribute('extends') ?: $this->document->documentElement->getAttribute('baseClass'), '\\');
+            $object = null;
+            foreach ($this->objects() as $candidate) {
+                $name = $candidate->getAttribute('class');
+                if (!in_array($name, $seen, true) && in_array($parent, [$name, $this->getPackage() . '\\' . $name], true)) {
+                    $object = $candidate;
+                }
+            }
+            if ($object) {
+                continue;
+            }
+            /* Поля чужого базового класса схема не описывает; у xPDO они известны: id либо никаких. */
+            if (!preg_match('~(?:^|\\\\)xPDO(Simple)?Object$~', $parent, $match) || ($column === 'id' && isset($match[1]))) {
+                return false;
+            }
+
+            throw new \RuntimeException('Колонки ' . $column . ' нет у объекта ' . $class . '.');
+        }
+    }
+
+    /** Имена из схемы становятся именами файлов и классов, поэтому проверяются до сборки. */
+    private function assertNames(string $path): void
+    {
+        $name = '[A-Za-z_]\w*';
+        $qualified = '~^(?:\\\\?' . $name . '(?:[\\\\.]' . $name . ')*)?$~D';
+        $root = $this->document->documentElement;
+        $values = [
+            ['package', $root->getAttribute('package'), '~^(?:\\\\?' . $name . '(?:[\\\\./]' . $name . ')*\\\\?)?$~D'],
+            ['platform', $root->getAttribute('platform'), '~^\w*$~D'],
+            ['baseClass', $root->getAttribute('baseClass'), $qualified],
+        ];
+        foreach ($this->objects() as $object) {
+            $values[] = ['class', $object->getAttribute('class') ?: '?', $qualified];
+            $values[] = ['extends', $object->getAttribute('extends'), $qualified];
+            $values[] = ['table', $object->getAttribute('table'), '~^[\w$-]*$~Du'];
+        }
+        foreach ($values as [$attribute, $value, $pattern]) {
+            if (!preg_match($pattern, $value)) {
+                throw new \RuntimeException('Недопустимое значение ' . $attribute . '="' . $value . '" в схеме ' . $path . '.');
+            }
         }
     }
 
@@ -136,40 +217,10 @@ final class SchemaDocument
         return null;
     }
 
-    /** @param array<string, string> $attributes */
-    private function replaceAttributes(\DOMElement $element, array $attributes): void
-    {
-        while ($element->attributes->length > 0) {
-            $element->removeAttributeNode($element->attributes->item(0));
-        }
-        foreach ($attributes as $name => $value) { $element->setAttribute($name, $value); }
-    }
-
-    private function removeIndex(\DOMElement $object, string $name): void
-    {
-        foreach (iterator_to_array($object->childNodes) as $node) {
-            if ($node instanceof \DOMElement && $node->tagName === 'index'
-                && ($node->getAttribute('alias') === $name || $node->getAttribute('name') === $name)) {
-                $object->removeChild($node);
-            }
-        }
-    }
-
     private function insertBeforeMetadata(\DOMElement $object, \DOMElement $node): void
     {
         foreach ($object->childNodes as $child) {
             if ($child instanceof \DOMElement && in_array($child->tagName, ['index', 'aggregate', 'composite'], true)) {
-                $object->insertBefore($node, $child);
-                return;
-            }
-        }
-        $object->appendChild($node);
-    }
-
-    private function insertBeforeRelations(\DOMElement $object, \DOMElement $node): void
-    {
-        foreach ($object->childNodes as $child) {
-            if ($child instanceof \DOMElement && in_array($child->tagName, ['aggregate', 'composite'], true)) {
                 $object->insertBefore($node, $child);
                 return;
             }
