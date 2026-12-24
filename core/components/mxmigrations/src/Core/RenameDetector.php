@@ -5,22 +5,17 @@
  *
  * Ключ журнала — имя файла, поэтому переименованная в git применённая миграция для
  * раннера выглядит как новая: запись остаётся под старым именем, а файл под новым в
- * журнале не значится. Детектор находит такие пары по содержимому (checksum) или по
- * метке `@renamed-from <старое имя>` в файле. Файл, признанный переименованием, не
- * выполняется и не считается новым.
+ * журнале не значится. Файл признаётся переименованием и не выполняется, если:
+ *  - его имя записано в журнале как прежнее (старый файл остался на диске);
+ *  - в файле есть метка `@renamed-from <старое имя>`;
+ *  - содержимое совпало с применённой миграцией, файла которой больше нет.
  *
- * Распознавание не зависит от того, остался ли старый файл на диске: при выкладке
- * rsync с защитой каталога (`protect`) старый файл лежит рядом с новым.
- *
- * Компромиссы:
- *  - переименование с одновременной правкой содержимого по checksum не узнать — для
- *    него нужна метка `@renamed-from`;
- *  - настоящая новая миграция, содержимое которой совпало с уже применённой, будет
- *    принята за переименование: отличите её любым комментарием. Пустые файлы в
- *    сравнении не участвуют;
- *  - несколько неприменённых файлов с одинаковым содержимым — это не две миграции, а
- *    дубликаты (например, файл переименовали до выкладки, и на сервере лежат оба
- *    имени): раннер отказывает с ошибкой, не выполняя ни одного.
+ * Чего детектор не решает сам, а возвращает ошибкой:
+ *  - содержимое совпало с применённой миграцией, чей файл лежит рядом: это может быть и
+ *    новая миграция с тем же текстом;
+ *  - `@renamed-from` указывает на имя, которого журнал не знает;
+ *  - у нескольких неприменённых файлов одинаковое содержимое.
+ * Пустые файлы в сравнении содержимого не участвуют.
  */
 
 namespace MxMigrations\Core;
@@ -30,122 +25,175 @@ namespace MxMigrations\Core;
  */
 class RenameDetector
 {
-    /** Строка в output записи, которую пишет `journal:clean` при переименовании записи. */
+    /** Заметка о прежнем имени в output записи. */
     public const NOTE_PREFIX = 'renamed-from: ';
 
-    /**
-     * @param array<int, MigrationFile>        $files   все файлы каталога
-     * @param array<string, MigrationRecord>   $records весь журнал
-     *
-     * @return array{
-     *     renamed: array<int, array{file: MigrationFile, record: MigrationRecord, extra: bool}>,
-     *     duplicates: array<int, array<int, MigrationFile>>
-     * }
-     */
-    public function detect(array $files, array $records): array
+    private RunPolicy $policy;
+
+    /** @var array<string, MigrationRecord> */
+    private array $records = [];
+    /** @var array<string, MigrationRecord> прежнее имя => запись */
+    private array $aliases = [];
+    /** @var array<string, bool> */
+    private array $fileNames = [];
+    /** @var array<string, string> имя записи => имя файла, который её занял */
+    private array $claimed = [];
+
+    public function __construct(?RunPolicy $policy = null)
     {
-        $fileNames = [];
-        foreach ($files as $file) {
-            $fileNames[$file->getName()] = true;
-        }
-
-        $candidates = [];
-        foreach ($files as $file) {
-            if (!isset($records[$file->getName()])) {
-                $candidates[] = $file;
-            }
-        }
-
-        $renamed = [];
-        $claimed = [];
-        $rest = [];
-
-        /* 1. Явная метка — работает и при изменённом содержимом. */
-        foreach ($candidates as $file) {
-            $from = $file->getRenamedFrom();
-            $record = $from !== null ? ($records[$from] ?? null) : null;
-            if ($record && $this->isDone($record) && !isset($claimed[$record->getName()])) {
-                $claimed[$record->getName()] = true;
-                $renamed[] = ['file' => $file, 'record' => $record, 'extra' => $this->isExtra($file, $record)];
-                continue;
-            }
-            $rest[] = $file;
-        }
-
-        /* 2. Одинаковое содержимое у нескольких неприменённых файлов — дубликаты. */
-        $byChecksum = [];
-        foreach ($rest as $file) {
-            if (trim($file->getContents()) === '') {
-                continue;
-            }
-            $byChecksum[$file->getChecksum()][] = $file;
-        }
-        $duplicates = [];
-        $ambiguous = [];
-        foreach ($byChecksum as $group) {
-            if (count($group) > 1) {
-                $duplicates[] = $group;
-                foreach ($group as $file) {
-                    $ambiguous[$file->getName()] = true;
-                }
-            }
-        }
-
-        /* 3. Одиночный файл с checksum применённой записи под другим именем. */
-        foreach ($rest as $file) {
-            if (isset($ambiguous[$file->getName()]) || trim($file->getContents()) === '') {
-                continue;
-            }
-            $record = $this->matchByChecksum($file, $records, $fileNames, $claimed);
-            if ($record) {
-                $claimed[$record->getName()] = true;
-                $renamed[] = ['file' => $file, 'record' => $record, 'extra' => $this->isExtra($file, $record)];
-            }
-        }
-
-        return ['renamed' => $renamed, 'duplicates' => $duplicates];
+        $this->policy = $policy ?: new RunPolicy();
     }
 
     /**
-     * Запись с тем же checksum: сначала призрак (файла нет), затем запись, чей старый
-     * файл ещё лежит на диске.
+     * @param array<int, MigrationFile>      $files   все файлы каталога
+     * @param array<string, MigrationRecord> $records весь журнал
      *
-     * @param array<string, MigrationRecord> $records
-     * @param array<string, bool>            $fileNames
-     * @param array<string, bool>            $claimed
+     * @return array{
+     *     renamed: array<int, array{file: MigrationFile, record: MigrationRecord, extra: bool}>,
+     *     blocked: array<string, bool>,
+     *     errors: array<int, string>
+     * } `blocked` — имена файлов, судьбу которых решает человек
      */
-    private function matchByChecksum(MigrationFile $file, array $records, array $fileNames, array $claimed): ?MigrationRecord
+    public function detect(array $files, array $records): array
+    {
+        $this->records = $records;
+        $this->claimed = [];
+        $this->aliases = [];
+        foreach ($records as $record) {
+            foreach ($record->getPreviousNames() as $name) {
+                $this->aliases[$name] = $record;
+            }
+        }
+        $this->fileNames = [];
+        foreach ($files as $file) {
+            $this->fileNames[$file->getName()] = true;
+        }
+
+        $renamed = [];
+        $errors = [];
+        $blocked = [];
+        $rest = [];
+        foreach ($files as $file) {
+            $name = $file->getName();
+            if (isset($records[$name])) {
+                continue;
+            }
+            if (isset($this->aliases[$name])) {
+                $renamed[] = ['file' => $file, 'record' => $this->aliases[$name], 'extra' => true];
+                continue;
+            }
+            [$record, $error] = $this->matchByAnnotation($file);
+            if ($error !== null) {
+                $errors[] = $error;
+                $blocked[$name] = true;
+            } elseif ($record) {
+                $renamed[] = ['file' => $file, 'record' => $record, 'extra' => false];
+            } else {
+                $rest[] = $file;
+            }
+        }
+
+        foreach ($this->duplicates($rest) as $group) {
+            foreach ($group as $name) {
+                $blocked[$name] = true;
+            }
+            $errors[] = 'У неприменённых миграций одинаковое содержимое: ' . implode(', ', $group)
+                . '. Это дубликаты одной миграции (например, файл переименован, а на сервере остались оба имени) '
+                . 'либо разным миграциям нужно различие в содержимом; прогон отменён, пока остаётся один файл.';
+        }
+
+        foreach ($rest as $file) {
+            if (isset($blocked[$file->getName()]) || trim($file->getContents()) === '') {
+                continue;
+            }
+            $record = $this->matchByChecksum($file);
+            if (!$record) {
+                continue;
+            }
+            $fileRemains = isset($this->fileNames[$record->getName()]);
+            if ($this->policy->renamesByContent($fileRemains)) {
+                $this->claimed[$record->getName()] = $file->getName();
+                $renamed[] = ['file' => $file, 'record' => $record, 'extra' => false];
+                continue;
+            }
+            $blocked[$file->getName()] = true;
+            $errors[] = 'Миграция ' . $file->getName() . ' совпадает по содержимому с применённой '
+                . $record->getName() . '. Если это переименование — '
+                . ($fileRemains ? 'удалите старый файл или ' : '') . 'добавьте в новый строку // @renamed-from '
+                . $record->getName() . '; если новая миграция — добавьте в неё любой комментарий.';
+        }
+
+        return ['renamed' => $renamed, 'blocked' => $blocked, 'errors' => $errors];
+    }
+
+    /** @return array{0: MigrationRecord|null, 1: string|null} запись и текст ошибки */
+    private function matchByAnnotation(MigrationFile $file): array
+    {
+        $from = $file->getRenamedFrom();
+        if ($from === null) {
+            return [null, null];
+        }
+        $record = $this->records[$from] ?? $this->aliases[$from] ?? null;
+        if (!$record) {
+            /* Пустой журнал — новая площадка: старого имени на ней не было никогда. */
+            if (!$this->records || !$this->policy->rejectsUnknownRename()) {
+                return [null, null];
+            }
+
+            return [null, 'Миграция ' . $file->getName() . ' помечена @renamed-from ' . $from
+                . ', но такой записи в журнале нет: она выполнилась бы заново. Исправьте имя или уберите метку; '
+                . 'если старая миграция здесь не применялась — unknown_rename = run в конфиге.'];
+        }
+        if (!$record->isDone()) {
+            return [null, null];
+        }
+        $owner = $this->claimed[$record->getName()] ?? null;
+        if ($owner !== null) {
+            return [null, 'Миграции ' . $owner . ' и ' . $file->getName()
+                . ' обе помечены как переименование ' . $from . '. Оставьте метку в одной.'];
+        }
+        $this->claimed[$record->getName()] = $file->getName();
+
+        return [$record, null];
+    }
+
+    /**
+     * @param array<int, MigrationFile> $files
+     *
+     * @return array<int, array<int, string>> группы имён с одинаковым содержимым
+     */
+    private function duplicates(array $files): array
+    {
+        $groups = [];
+        foreach ($files as $file) {
+            if (trim($file->getContents()) !== '') {
+                $groups[$file->getChecksum()][] = $file->getName();
+            }
+        }
+
+        return array_values(array_filter($groups, static function (array $group): bool {
+            return count($group) > 1;
+        }));
+    }
+
+    /** Запись с той же суммой: сначала призрак (файла нет), затем та, чей файл лежит рядом. */
+    private function matchByChecksum(MigrationFile $file): ?MigrationRecord
     {
         $match = null;
-        foreach ($records as $record) {
+        foreach ($this->records as $record) {
             if (
-                !$this->isDone($record)
+                !$record->isDone()
                 || $record->getChecksum() !== $file->getChecksum()
-                || isset($claimed[$record->getName()])
+                || isset($this->claimed[$record->getName()])
             ) {
                 continue;
             }
-            if (!isset($fileNames[$record->getName()])) {
+            if (!isset($this->fileNames[$record->getName()])) {
                 return $record;
             }
             $match = $match ?: $record;
         }
 
         return $match;
-    }
-
-    private function isDone(MigrationRecord $record): bool
-    {
-        return in_array($record->getStatus(), [MigrationRunner::STATUS_APPLIED, MigrationRunner::STATUS_BASELINE], true)
-            && $record->getChecksum() !== '';
-    }
-
-    /** Файл — старое имя, записанное при чистке журнала: лишний, а не переименование. */
-    private function isExtra(MigrationFile $file, MigrationRecord $record): bool
-    {
-        return (bool)preg_match(
-            '~^' . preg_quote(self::NOTE_PREFIX, '~') . preg_quote($file->getName(), '~') . '\b~m',
-            $record->getOutput()
-        );
     }
 }

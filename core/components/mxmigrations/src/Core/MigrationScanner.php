@@ -31,9 +31,16 @@ class MigrationScanner
             throw new \RuntimeException('Каталог миграций не найден: ' . $dir);
         }
 
+        $entries = @scandir($dir);
+        if ($entries === false) {
+            throw new \RuntimeException(
+                'Каталог миграций не читается: ' . $dir . '. Проверьте права пользователя, от которого идёт запуск.'
+            );
+        }
+
         $files = [];
-        foreach ((array)scandir($dir) as $entry) {
-            if (!is_string($entry) || $entry === '' || $entry[0] === '.') {
+        foreach ($entries as $entry) {
+            if ($entry === '' || $entry[0] === '.') {
                 continue;
             }
             if (in_array($entry, self::IGNORED, true)) {

@@ -24,6 +24,14 @@ class FakeLock implements LockInterface
         return true;
     }
 
+    /** Сколько раз подтвердить блокировку; null — всегда. */
+    public ?int $heldTimes = null;
+
+    public function isHeld(): bool
+    {
+        return $this->heldTimes === null || $this->heldTimes-- > 0;
+    }
+
     public function release(): void
     {
         $this->released++;

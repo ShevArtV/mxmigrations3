@@ -4,8 +4,7 @@
  * Выполнение миграций в контексте MODX.
  *
  * Две ветки исполнения:
- *   1. `.php` новой конвенции — файл возвращает
- *      `callable(\MODX\Revolution\modX $modx)`, раннер его
+ *   1. `.php` новой конвенции — файл возвращает `callable(\MODX\Revolution\modX $modx)`, раннер его
  *      вызывает: MODX уже поднят, второй бутстрап не нужен;
  *   2. `.php` старого образца, который сам делает `define('MODX_API_MODE'); require
  *      index.php` — запускается отдельным процессом, потому что повторный require
@@ -20,6 +19,10 @@ namespace MxMigrations\Platform\Modx3;
 use MODX\Revolution\modX;
 use MxMigrations\Core\ExecutorInterface;
 use MxMigrations\Core\MigrationFile;
+use MxMigrations\Core\RunPolicy;
+use MxMigrations\Platform\Pdo\CallableMigration;
+use MxMigrations\Platform\Pdo\LegacyProcess;
+use MxMigrations\Platform\Pdo\ServiceConnection;
 
 /**
  * @author Arthur Shevchenko (https://t.me/ShevArtV)
@@ -28,91 +31,47 @@ class ModxExecutor implements ExecutorInterface
 {
     private modX $modx;
     private string $phpBinary;
+    private RunPolicy $policy;
 
-    public function __construct(modX $modx, string $phpBinary = PHP_BINARY)
+    public function __construct(modX $modx, string $phpBinary = PHP_BINARY, ?RunPolicy $policy = null)
     {
         $this->modx = $modx;
         $this->phpBinary = $phpBinary;
+        $this->policy = $policy ?: new RunPolicy();
     }
 
     public function execute(MigrationFile $file): string
     {
-        return $file->isLegacyBootstrap()
-            ? $this->executeLegacyPhp($file)
-            : $this->executePhp($file);
-    }
+        if ($file->isLegacyBootstrap()) {
+            return $this->executeLegacy($file);
+        }
 
-    private function executePhp(MigrationFile $file): string
-    {
         $modx = $this->modx;
-
-        ob_start();
-        try {
-            /** @var mixed $migration */
-            $migration = require $file->getPath();
-        } catch (\Throwable $e) {
-            ob_end_clean();
-            throw new \RuntimeException('Ошибка при подключении миграции: ' . $e->getMessage(), 0, $e);
+        if (!$modx->connect() || !$modx->pdo instanceof \PDO) {
+            throw new \RuntimeException('MODX не подключился к базе данных.');
         }
-        $output = (string)ob_get_clean();
+        /* Старая миграция или другая работа без запросов может длиться дольше простоя соединения. */
+        ServiceConnection::keepAlive($modx->pdo);
 
-        if (!is_callable($migration)) {
-            throw new \RuntimeException(
-                'PHP-миграция должна возвращать callable вида '
-                . '`return function (\\MODX\\Revolution\\modX $modx): void {...};`. '
-                . 'Файл ничего не вернул — см. migrations/README.md.'
-            );
-        }
-
-        ob_start();
-        try {
-            $migration($modx);
-        } catch (\Throwable $e) {
-            $output .= (string)ob_get_clean();
-            throw new \RuntimeException(trim($output . PHP_EOL . $e->getMessage()), 0, $e);
-        }
-
-        return trim($output . (string)ob_get_clean());
-    }
-
-    private function executeLegacyPhp(MigrationFile $file): string
-    {
-        $descriptors = [
-            0 => ['pipe', 'r'],
-            1 => ['pipe', 'w'],
-            2 => ['pipe', 'w'],
-        ];
-
-        $process = proc_open(
-            [$this->phpBinary, $file->getPath()],
-            $descriptors,
-            $pipes,
-            (string)$this->modx->getOption('base_path')
+        return (new CallableMigration($modx->pdo, $this->policy, (bool)$modx->getOption('auto_create_tables')))->run(
+            $file,
+            static function (string $path) use ($modx) {
+                return require $path;
+            },
+            static function (callable $migration) use ($modx) {
+                return $migration($modx);
+            }
         );
-
-        if (!is_resource($process)) {
-            throw new \RuntimeException('Не удалось запустить дочерний процесс PHP для legacy-миграции.');
-        }
-
-        fclose($pipes[0]);
-        $stdout = (string)stream_get_contents($pipes[1]);
-        $stderr = (string)stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $code = proc_close($process);
-
-        $output = trim($stdout . ($stderr !== '' ? PHP_EOL . $stderr : ''));
-
-        if ($code !== 0) {
-            throw new \RuntimeException(sprintf(
-                'Legacy-миграция завершилась с кодом %d.%s%s',
-                $code,
-                PHP_EOL,
-                $output
-            ));
-        }
-
-        return $output;
     }
 
+    private function executeLegacy(MigrationFile $file): string
+    {
+        $file->assertUnchanged();
+        $output = (new LegacyProcess($this->phpBinary, $this->policy->getLegacyTimeout()))
+            ->run($file->getPath(), (string)$this->modx->getOption('base_path'));
+        $file->assertUnchanged();
+
+        return trim($output . PHP_EOL
+            . '[WARN] Миграция старого образца: ошибки SQL раннер не отслеживает, проверьте вывод.');
+    }
 }

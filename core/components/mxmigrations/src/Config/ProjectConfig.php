@@ -2,6 +2,8 @@
 
 namespace MxMigrations\Config;
 
+use MxMigrations\Core\RunPolicy;
+
 final class ProjectConfig
 {
     /** Новая миграция с меткой раньше применённых допустима: в лог уходит предупреждение. */
@@ -21,6 +23,7 @@ final class ProjectConfig
     private array $recipeProviders;
     /** @var array<int, string> */
     private array $autoload;
+    private RunPolicy $policy;
 
     /** @param array<string, mixed> $data */
     public function __construct(array $data, string $baseDir)
@@ -51,6 +54,7 @@ final class ProjectConfig
         foreach ((array)($data['autoload'] ?? []) as $path) {
             $this->autoload[] = $this->path((string)$path, $baseDir);
         }
+        $this->policy = new RunPolicy($data);
     }
 
     public static function fromFile(string $path): self
@@ -95,6 +99,8 @@ final class ProjectConfig
     public function getRecipeProviders(): array { return $this->recipeProviders; }
     /** @return array<int, string> */
     public function getAutoload(): array { return $this->autoload; }
+    /** Развилки поведения раннера: `sql_errors`, `legacy_web_guard` и другие. */
+    public function getPolicy(): RunPolicy { return $this->policy; }
 
     private function identifier(string $value, string $key): string
     {

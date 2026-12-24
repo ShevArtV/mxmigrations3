@@ -4,7 +4,7 @@
  * Чистка журнала от призраков переименований.
  *
  * Для каждого признанного переименования запись журнала получает новое имя файла
- * (статус, время и checksum сохраняются). Файлы каталога не удаляются: лишний старый
+ * (статус и время сохраняются, checksum — от нового файла). Файлы каталога не удаляются: лишний старый
  * файл только перечисляется — его убирает выкладка сайта. Без `$apply` ничего не
  * пишется и блокировка не берётся.
  */
@@ -50,6 +50,7 @@ class GhostCleaner
 
         try {
             if ($apply) {
+                $this->journal->ensureTable();
                 $plan = ($this->planner)();
             }
             foreach ($plan['renamed'] as $item) {
@@ -65,11 +66,7 @@ class GhostCleaner
                     'fileRemains' => is_file($this->dir . '/' . $from),
                 ];
                 if ($apply) {
-                    $this->journal->rename($from, $to, RenameDetector::NOTE_PREFIX . $from . sprintf(
-                        ' (journal:clean %s, %s)',
-                        date('Y-m-d H:i'),
-                        $appliedBy !== '' ? $appliedBy : 'неизвестно кем'
-                    ));
+                    self::move($this->journal, $item['record'], $item['file'], 'journal:clean', $appliedBy);
                 }
             }
             foreach ($plan['missing'] as $record) {
@@ -88,5 +85,26 @@ class GhostCleaner
         }
 
         return $result;
+    }
+
+    /** Переносит запись журнала на новое имя файла. */
+    public static function move(
+        JournalInterface $journal,
+        MigrationRecord $record,
+        MigrationFile $file,
+        string $command,
+        string $appliedBy
+    ): void {
+        $journal->rename(
+            $record->getName(),
+            $file->getName(),
+            RenameDetector::NOTE_PREFIX . $record->getName() . sprintf(
+                ' (%s %s, %s)',
+                $command,
+                date('Y-m-d H:i'),
+                $appliedBy !== '' ? $appliedBy : 'неизвестно кем'
+            ),
+            $file->getChecksum()
+        );
     }
 }
