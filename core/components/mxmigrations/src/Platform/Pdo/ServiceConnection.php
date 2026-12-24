@@ -17,6 +17,9 @@ class ServiceConnection
     /** Миграция может идти часами: соединение не должно закрыться по простою. */
     private const IDLE_TIMEOUT = 604800;
 
+    /** Дольше запись в журнал чужую блокировку не ждёт: раннер обязан ответить, а не висеть. */
+    private const LOCK_TIMEOUT = 30;
+
     /** @var array<int, array{0: object, 1: \PDO}> соединение на объект площадки */
     private static array $opened = [];
 
@@ -54,7 +57,8 @@ class ServiceConnection
             throw new \RuntimeException('Не удалось открыть служебное соединение с базой: ' . $e->getMessage());
         }
         $pdo->exec('SET NAMES utf8mb4');
-        $pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION', autocommit = 1");
+        $pdo->exec("SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION', autocommit = 1, lock_wait_timeout = "
+            . self::LOCK_TIMEOUT . ', innodb_lock_wait_timeout = ' . self::LOCK_TIMEOUT);
         self::keepAlive($pdo);
 
         return $pdo;

@@ -6,14 +6,13 @@
 
 namespace MxMigrations\Recipe\Template;
 
+use MxMigrations\Model\IndexDefinition;
+
 /**
  * @author Arthur Shevchenko (https://t.me/ShevArtV)
  */
 class IndexTemplates extends TemplateGroup
 {
-    private const YES = [true, '1', 'true', 'yes'];
-    private const NO = [false, '0', 'false', 'no'];
-
     public function render(string $recipe, array $params): string
     {
         $literals = [
@@ -24,26 +23,13 @@ class IndexTemplates extends TemplateGroup
             return $this->fill($this->dropBody(), $literals);
         }
 
-        $unique = $this->isUnique($params['unique'] ?? false);
+        $unique = IndexDefinition::isUnique($params['unique'] ?? false);
         $columns = $this->columns($this->values($params, 'columns', 'колонки индекса через запятую, можно с длиной: name(50)'));
         $literals['columns'] = $columns;
         $literals['unique'] = $unique ? 'true' : 'false';
         $literals['keyword'] = $unique ? 'ADD UNIQUE INDEX' : 'ADD INDEX';
 
         return $this->fill(strtr($this->addBody(), ['{{guard}}' => $unique ? $this->uniqueGuard() : '']), $literals);
-    }
-
-    /** @param mixed $value */
-    private function isUnique($value): bool
-    {
-        if (in_array($value, self::YES, true)) {
-            return true;
-        }
-        if (in_array($value, self::NO, true)) {
-            return false;
-        }
-
-        throw new \InvalidArgumentException('Ключ --unique — без значения либо true или false.');
     }
 
     /**
@@ -54,11 +40,8 @@ class IndexTemplates extends TemplateGroup
     private function columns(array $columns): string
     {
         $pairs = [];
-        foreach ($columns as $column) {
-            if (!preg_match('~^(.*?)(?:\((\d+)\))?$~Ds', $column, $match)) {
-                $match = [$column, $column];
-            }
-            $pairs[] = $this->literal($this->assertIdentifier($match[1], 'columns')) . ' => ' . (int)($match[2] ?? 0);
+        foreach (IndexDefinition::columns($columns) as $column => $length) {
+            $pairs[] = $this->literal($this->assertIdentifier((string)$column, 'columns')) . ' => ' . $length;
         }
 
         return '[' . implode(', ', $pairs) . ']';

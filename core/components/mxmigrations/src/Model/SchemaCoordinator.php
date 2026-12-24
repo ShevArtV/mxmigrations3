@@ -56,12 +56,13 @@ final class SchemaCoordinator
         if (isset($arguments['columns'])) {
             $change['columns'] = array_values(array_filter(array_map('trim', explode(',', (string)$arguments['columns']))));
         }
-        if (!empty($arguments['unique'])) { $change['unique'] = true; }
+        if (IndexDefinition::isUnique($arguments['unique'] ?? false)) { $change['unique'] = true; }
 
         $schema = new SchemaDocument($model->getSchemaPath());
         if ($model->usesOverlay()) {
             foreach ($this->store->forModel($model->getName()) as $existing) { $schema->apply($existing); }
         }
+        $schema->assertDescribes($change);
         $schema->apply($change);
 
         return ['model' => $model, 'change' => $change];

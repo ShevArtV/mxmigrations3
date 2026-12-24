@@ -10,6 +10,8 @@
 
 namespace MxMigrations\Recipe\Template;
 
+use MxMigrations\Model\SqlColumnDefinition;
+
 /**
  * @author Arthur Shevchenko (https://t.me/ShevArtV)
  */
@@ -55,43 +57,47 @@ PHP;
             return $this->fill($this->dropBody(), $literals);
         }
 
-        $definition = $this->string($params, 'type', 'определение колонки, например "TINYINT(1) NOT NULL DEFAULT 0"');
-        $literals['definition'] = $this->literal($definition);
-        $literals['keep'] = $this->literals($this->unspecified($definition));
-        $body = strtr($recipe === 'add-column' ? $this->addBody() : $this->modifyBody(), ['{{compare}}' => self::COMPARE]);
+        $definition = new SqlColumnDefinition(
+            $this->string($params, 'type', 'определение колонки, например "TINYINT(1) NOT NULL DEFAULT 0"')
+        );
+        $body = $recipe === 'add-column' ? $this->addBody() : $this->modifyBody();
+        $literals += $recipe === 'add-column' ? $this->addLiterals($definition) : $this->modifyLiterals($definition);
 
-        return $this->fill($body, $literals);
+        return $this->fill(strtr($body, ['{{compare}}' => self::COMPARE]), $literals);
+    }
+
+    /** @return array<string, string> */
+    private function addLiterals(SqlColumnDefinition $definition): array
+    {
+        /* TIMESTAMP без NULL старые серверы создают как NOT NULL — вопреки остальным типам. */
+        $isImplicit = $definition->getType() === 'timestamp' && !$definition->has('null');
+
+        return ['definition' => $this->literal(trim(implode(' ', array_filter([
+            $definition->getTypeSql(),
+            $isImplicit ? 'NULL' : '',
+            $definition->getOptionsSql(),
+            $definition->getPositionSql(),
+        ], 'strlen'))))];
     }
 
     /**
-     * Свойства, о которых определение молчит. `MODIFY COLUMN` их бы снял, поэтому миграция
+     * Свойства, о которых определение молчит, `MODIFY COLUMN` снял бы, поэтому миграция
      * переносит их из текущей колонки.
      *
-     * @return array<int, string>
+     * @return array<string, string>
      */
-    private function unspecified(string $definition): array
+    private function modifyLiterals(SqlColumnDefinition $definition): array
     {
-        /* Слова внутри значений и комментариев — не свойства колонки. */
-        $text = (string)preg_replace('~\'(?:[^\'\\\\]|\'\'|\\\\.)*\'|"(?:[^"\\\\]|""|\\\\.)*"~s', "''", $definition);
-        $isText = (bool)preg_match('~^\s*(?:national\s+)?(?:var)?char|^\s*(?:tiny|medium|long)?text|^\s*(?:enum|set)\b~i', $text);
-        $patterns = [
-            'null' => '~\bnull\b~i',
-            'default' => '~\bdefault\b~i',
-            'on update' => '~\bon\s+update\b~i',
-            'auto_increment' => '~\bauto_increment\b~i',
-            'comment' => '~\bcomment\b~i',
-            'charset' => '~\b(?:character\s+set|charset|collate|ascii|unicode|binary)\b~i',
-        ];
-        $missing = ['—'];
-        foreach ($patterns as $name => $pattern) {
-            $mentioned = $name === 'null' ? preg_match($pattern, (string)preg_replace('~\bdefault\s+null\b~i', '', $text))
-                : preg_match($pattern, $text);
-            if (!$mentioned && ($name !== 'charset' || $isText)) {
-                $missing[] = $name;
-            }
+        if ($definition->has('unique') || $definition->has('primary')) {
+            throw new \InvalidArgumentException('modify-column не создаёт ключи: уберите UNIQUE и KEY из --type и возьмите add-index.');
         }
 
-        return count($missing) > 1 ? array_slice($missing, 1) : $missing;
+        return [
+            'type' => $this->literal($definition->getTypeSql()),
+            'options' => $this->literal($definition->getOptionsSql()),
+            'position' => $this->literal($definition->getPositionSql()),
+            'keep' => $this->literals($definition->getUnspecified()),
+        ];
     }
 
     private function addBody(): string
@@ -129,7 +135,9 @@ PHP;
 return function ({{modx}} $modx): void {
 {{begin}}
     $column = {{column}};
-    $definition = {{definition}};
+    $type = {{type}};
+    $options = {{options}};
+    $position = {{position}};
     /* О чём определение молчит: MODIFY COLUMN это снял бы, поэтому переносим из текущей колонки. */
     $keep = {{keep}};
 
@@ -145,14 +153,13 @@ return function ({{modx}} $modx): void {
     $now = $match[1] ?? '';
     $string = "'(?:[^'\\\\]|''|\\\\.)*'";
     $patterns = [
+        'unsigned' => 'unsigned(?: zerofill)?',
         'charset' => '(?:CHARACTER SET \w+ ?)?(?:COLLATE \w+)?',
-        'null' => 'NOT NULL',
-        'default' => 'DEFAULT (?:' . $string . '|\((?:[^()]|\([^()]*\))*\)|[^\s,(]+(?:\([^)]*\))?)',
+        'default' => 'DEFAULT (?!NULL\b)(?:' . $string . '|\((?:[^()]|\([^()]*\))*\)|[^\s,(]+(?:\([^)]*\))?)',
         'on update' => 'ON UPDATE \w+(?:\(\d*\))?',
         'auto_increment' => 'AUTO_INCREMENT',
         'comment' => 'COMMENT ' . $string,
     ];
-    $action = 'MODIFY COLUMN `' . $column . '` ' . $definition;
     /* Слова внутри комментария и значений — не свойства: ищем свойство вне строк. */
     foreach ($patterns as $name => $pattern) {
         if (!in_array($name, $keep, true)) {
@@ -160,13 +167,17 @@ return function ({{modx}} $modx): void {
         }
         preg_match_all('~' . $string . '(*SKIP)(*FAIL)|\b(?:' . $pattern . ')~', $now, $found);
         $kept = trim(implode('', array_filter(array_slice($found[0], 0, $name === 'charset' ? null : 1))));
-        if ($kept !== '' && !($kept === 'DEFAULT NULL' && preg_match('~\bNOT\s+NULL\b~i', $definition))) {
-            /* Кодировка в SQL стоит сразу после типа, остальное — в конце. */
-            $action = $name === 'charset'
-                ? (string)preg_replace('~^(MODIFY COLUMN `\w+` \w+(?:\s*\((?:' . $string . '|[^)])*\))?)~', '$1 ' . $kept, $action)
-                : $action . ' ' . $kept;
+        /* Знак и кодировка в SQL стоят сразу после типа, остальное — в конце. */
+        if ($name === 'unsigned' || $name === 'charset') {
+            $type .= ' ' . $kept;
+        } else {
+            $options .= ' ' . $kept;
         }
     }
+    if (in_array('null', $keep, true)) {
+        $options .= $current['Null'] === 'NO' ? ' NOT NULL' : ' NULL';
+    }
+    $action = 'MODIFY COLUMN `' . $column . '` ' . $type . ' ' . $options . ' ' . $position;
 
     $expected = $target($action);
     if ($current == $expected) {

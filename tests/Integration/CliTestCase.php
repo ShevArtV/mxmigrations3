@@ -77,7 +77,7 @@ abstract class CliTestCase extends TestCase
         file_put_contents($config, '<?php return ' . var_export($this->config, true) . ';');
         $bin = getenv('MXMIGRATIONS_TEST_BIN')
             ?: dirname(__DIR__, 2) . '/core/components/mxmigrations/bin/mxmigrations.php';
-        $command = array_merge(['timeout', '15', PHP_BINARY, $bin], $arguments, ['--config=' . $config]);
+        $command = array_merge(['timeout', '30', PHP_BINARY, $bin], $arguments, ['--config=' . $config]);
         $process = proc_open(
             implode(' ', array_map('escapeshellarg', $command)),
             [['file', '/dev/null', 'r'], ['file', $this->dir . '/out', 'w'], ['file', $this->dir . '/err', 'w']],

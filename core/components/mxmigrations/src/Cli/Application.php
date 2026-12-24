@@ -42,6 +42,10 @@ final class Application
             return 0;
         }
 
+        /* В stderr: stdout разбирают deploy-скрипты. */
+        foreach ($this->config->getWarnings() as $warning) {
+            fwrite(STDERR, '[WARN] ' . $warning . PHP_EOL);
+        }
         $names = $line->getArguments();
         switch ($line->getCommand()) {
             case 'recipe:list':
@@ -52,6 +56,9 @@ final class Application
                 $options = $line->getExtra();
                 if ($line->has('purpose')) {
                     $options['purpose'] = (string)$line->get('purpose');
+                }
+                if ($line->has('apply')) {
+                    $this->checkUser($line, new Site($this->config));
                 }
 
                 return (new GenerateCommand($this->config, $this->recipes()))->run(
@@ -125,11 +132,16 @@ final class Application
         /* Автозагрузка проекта нужна и миграциям, не только рецептам. */
         $this->recipes();
         $this->site = new Site($this->config);
-        if ($this->config->getPolicy()->checksUser() && !$line->has('allow-any-user')) {
-            UserCheck::assert($this->site->corePath() . '/cache');
-        }
+        $this->checkUser($line, $this->site);
 
         return $this->site->runner();
+    }
+
+    private function checkUser(CommandLine $line, Site $site): void
+    {
+        if ($this->config->getPolicy()->checksUser() && !$line->has('allow-any-user')) {
+            UserCheck::assert($site->corePath());
+        }
     }
 
     private function recipes(): RecipeRegistry

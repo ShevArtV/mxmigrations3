@@ -17,7 +17,7 @@
 namespace MxMigrations\Platform\Modx3;
 
 use MODX\Revolution\modX;
-use MxMigrations\Core\ExecutorInterface;
+use MxMigrations\Core\AbortableExecutorInterface;
 use MxMigrations\Core\MigrationFile;
 use MxMigrations\Core\RunPolicy;
 use MxMigrations\Platform\Pdo\CallableMigration;
@@ -27,11 +27,12 @@ use MxMigrations\Platform\Pdo\ServiceConnection;
 /**
  * @author Arthur Shevchenko (https://t.me/ShevArtV)
  */
-class ModxExecutor implements ExecutorInterface
+class ModxExecutor implements AbortableExecutorInterface
 {
     private modX $modx;
     private string $phpBinary;
     private RunPolicy $policy;
+    private ?CallableMigration $running = null;
 
     public function __construct(modX $modx, string $phpBinary = PHP_BINARY, ?RunPolicy $policy = null)
     {
@@ -53,7 +54,16 @@ class ModxExecutor implements ExecutorInterface
         /* Старая миграция или другая работа без запросов может длиться дольше простоя соединения. */
         ServiceConnection::keepAlive($modx->pdo);
 
-        return (new CallableMigration($modx->pdo, $this->policy, (bool)$modx->getOption('auto_create_tables')))->run(
+        $this->running = new CallableMigration(
+            $modx->pdo,
+            $this->policy,
+            (bool)$modx->getOption('auto_create_tables'),
+            static function () use ($modx) {
+                return $modx->pdo;
+            }
+        );
+
+        return $this->running->run(
             $file,
             static function (string $path) use ($modx) {
                 return require $path;
@@ -62,6 +72,13 @@ class ModxExecutor implements ExecutorInterface
                 return $migration($modx);
             }
         );
+    }
+
+    public function abort(): void
+    {
+        if ($this->running !== null) {
+            $this->running->abort();
+        }
     }
 
     private function executeLegacy(MigrationFile $file): string

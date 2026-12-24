@@ -31,6 +31,20 @@ final class InspectionTest extends TestCase
             'слово в строке' => ['return function ($modx) { echo "define(\'MODX_API_MODE\', true)"; };', 'callable'],
             'старый с проверкой' => ["if (PHP_SAPI !== 'cli') { exit(1); }\n" . $boot, 'legacy', true],
             'старый с php_sapi_name' => ["if (php_sapi_name() !== 'cli') { exit(1); }\n" . $boot, 'legacy', true],
+            'проверка через или' => ["PHP_SAPI === 'cli' || exit(1);\n" . $boot, 'legacy', true],
+            'проверка через or die' => ["\\php_sapi_name() == 'cli' or die('x');\n" . $boot, 'legacy', true],
+            'проверка с отрицанием' => ["declare(strict_types=1);\nif (!in_array(PHP_SAPI, ['cli', 'phpdbg'], true)) {\n"
+                . " http_response_code(403); echo \"{\$_SERVER['x']}\"; exit; }\n" . $boot, 'legacy', true],
+            'проверка без скобок' => ["if ('cli' !== PHP_SAPI) exit(1);\n" . $boot, 'legacy', true],
+            'проверка двух консолей' => ["if (PHP_SAPI !== 'cli' && PHP_SAPI !== 'phpdbg') { throw new Exception(); }\n" . $boot, 'legacy', true],
+            'проверка в невызванной функции' => ["function g() { if (PHP_SAPI !== 'cli') { exit(1); } }\n" . $boot, 'legacy'],
+            'проверка только упомянута' => ["echo PHP_SAPI;\n" . $boot, 'legacy'],
+            'проверка не прерывает' => ["if (PHP_SAPI !== 'cli') { echo 'нельзя'; }\n" . $boot, 'legacy'],
+            'проверка прерывает не всегда' => ["if (PHP_SAPI !== 'cli') { if (\$x) { exit; } }\n" . $boot, 'legacy'],
+            'проверка наоборот' => ["if (PHP_SAPI === 'cli') { exit(1); }\n" . $boot, 'legacy'],
+            'проверка с лазейкой' => ["if (PHP_SAPI !== 'cli' && !isset(\$_GET['go'])) { exit(1); }\n" . $boot, 'legacy'],
+            'проверка после MODX' => [$boot . " if (PHP_SAPI !== 'cli') { exit(1); }", 'legacy'],
+            'проверка во вложенном условии' => ["if (false) { if (PHP_SAPI !== 'cli') { exit(1); } }\n" . $boot, 'legacy'],
             'старый без проверки' => [$boot, 'legacy'],
             'и то и другое' => [$boot . ' return function ($modx) {};', 'unknown'],
             'ничего' => ['echo 1;', 'unknown'],
@@ -67,6 +81,13 @@ final class InspectionTest extends TestCase
         ]);
 
         self::assertSame('*** *** 123456 Example abc', $masker->mask('letters letters-and-more 123456 Example abc'));
+    }
+
+    public function testShortPasswordIsMaskedOnlyAsSeparateWord(): void
+    {
+        $masker = SecretMasker::fromSettings([], ['modx']);
+
+        self::assertSame("пароль ***! user:***@db 'modx_site' модельmodx", $masker->mask("пароль modx! user:modx@db 'modx_site' модельmodx"));
     }
 
     public function testOutputFitsJournalAndKeepsBothEnds(): void

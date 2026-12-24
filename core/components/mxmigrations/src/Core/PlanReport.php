@@ -52,6 +52,26 @@ class PlanReport
             . 'если порядок важен, укажите @depends.']);
     }
 
+    /**
+     * Записи журнала без файлов: на сервере, поднятом с нуля, этих изменений не будет.
+     *
+     * @param array<string, mixed> $plan
+     *
+     * @return array<int, string>
+     */
+    public static function missing(array $plan): array
+    {
+        if (!$plan['missing']) {
+            return [];
+        }
+
+        return ['В журнале есть миграции, файлов которых нет: '
+            . implode(', ', array_map(static function (MigrationRecord $record): string {
+                return $record->getName();
+            }, $plan['missing']))
+            . '. Верните файлы; если они удалены намеренно — уберите записи командой journal:clean.'];
+    }
+
     /** @param array<int, MigrationFile> $files */
     private static function names(array $files): string
     {

@@ -4,8 +4,9 @@
  * Возвращает соединение MODX в исходное состояние после миграции.
  *
  * Незакрытая транзакция откатится при завершении процесса: записать такую миграцию
- * применённой значило бы потерять её изменения. Оставленные `foreign_key_checks = 0`,
- * другой режим SQL или другая текущая база испортили бы следующие миграции.
+ * применённой значило бы потерять её изменения. Оставленные `foreign_key_checks = 0`, другой
+ * режим SQL, кодировка, часовой пояс, текущая база или блокировка таблиц испортили бы
+ * следующие миграции.
  */
 
 namespace MxMigrations\Platform\Pdo;
@@ -15,13 +16,17 @@ namespace MxMigrations\Platform\Pdo;
  */
 class SessionGuard
 {
-    private const VARIABLES = ['autocommit', 'foreign_key_checks', 'unique_checks', 'sql_mode'];
+    private const NUMBERS = ['autocommit', 'foreign_key_checks', 'unique_checks'];
+    /* Кодировка соединения следует за collation_connection. */
+    private const STRINGS = [
+        'sql_mode', 'character_set_client', 'character_set_results', 'collation_connection', 'time_zone',
+    ];
 
     /** ER_CANT_CHANGE_TX_CHARACTERISTICS: характеристики нельзя менять внутри транзакции. */
     private const INSIDE_TRANSACTION = 1568;
 
     private \PDO $pdo;
-    /** @var array<string, mixed> */
+    /** @var array<string, string|null> */
     private array $before = [];
 
     public function __construct(\PDO $pdo)
@@ -36,26 +41,53 @@ class SessionGuard
         });
     }
 
-    /** @return bool была ли открытая транзакция; она откатывается */
-    public function restore(): bool
+    /**
+     * @param \PDO|null $pdo другое соединение, если миграция переподключила MODX
+     *
+     * @return bool была ли открытая транзакция; она откатывается
+     */
+    public function restore(?\PDO $pdo = null): bool
     {
+        $this->pdo = $pdo ?: $this->pdo;
+
         return $this->strict(function (): bool {
             $open = $this->rollBack();
+            $this->pdo->exec('UNLOCK TABLES');
             $now = $this->state();
-            foreach (self::VARIABLES as $name) {
+            foreach (array_merge(self::NUMBERS, self::STRINGS) as $name) {
                 if ($now[$name] !== $this->before[$name]) {
-                    $value = $name === 'sql_mode'
-                        ? $this->pdo->quote((string)$this->before[$name])
-                        : (string)(int)$this->before[$name];
-                    $this->pdo->exec('SET SESSION ' . $name . ' = ' . $value);
+                    $this->pdo->exec('SET SESSION ' . $name . ' = ' . $this->literal($name));
                 }
             }
             if ($now['db'] !== $this->before['db'] && $this->before['db'] !== null) {
-                $this->pdo->exec('USE `' . str_replace('`', '``', (string)$this->before['db']) . '`');
+                $this->pdo->exec('USE `' . str_replace('`', '``', $this->before['db']) . '`');
             }
 
             return $open;
         });
+    }
+
+    /** Освобождает базу, когда процесс уже завершается: важна только запись в журнал. */
+    public function release(): void
+    {
+        try {
+            $this->strict(function (): void {
+                $this->rollBack();
+                $this->pdo->exec('UNLOCK TABLES');
+            });
+        } catch (\Throwable $e) {
+            /* Соединения уже нет — вместе с ним сняты и блокировки. */
+        }
+    }
+
+    private function literal(string $name): string
+    {
+        $value = $this->before[$name];
+        if ($value === null) {
+            return 'NULL';
+        }
+
+        return in_array($name, self::NUMBERS, true) ? (string)(int)$value : $this->pdo->quote($value);
     }
 
     private function rollBack(): bool
@@ -80,14 +112,17 @@ class SessionGuard
         return false;
     }
 
-    /** @return array<string, mixed> */
+    /** @return array<string, string|null> */
     private function state(): array
     {
-        $statement = $this->pdo->query('SELECT @@SESSION.' . implode(', @@SESSION.', self::VARIABLES) . ', DATABASE()');
+        $names = array_merge(self::NUMBERS, self::STRINGS);
+        $statement = $this->pdo->query('SELECT @@SESSION.' . implode(', @@SESSION.', $names) . ', DATABASE()');
         $row = $statement->fetch(\PDO::FETCH_NUM);
         $statement->closeCursor();
 
-        return array_combine(array_merge(self::VARIABLES, ['db']), $row);
+        return array_combine(array_merge($names, ['db']), array_map(static function ($value): ?string {
+            return $value === null ? null : (string)$value;
+        }, $row));
     }
 
     /**

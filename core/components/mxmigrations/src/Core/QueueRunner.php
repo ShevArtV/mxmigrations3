@@ -131,6 +131,9 @@ class QueueRunner
     {
         return function (string $reason, string $output) use ($file, $write, $executed): void {
             $message = $this->clean(trim($output . PHP_EOL . $reason . '.'));
+            if ($this->executor instanceof AbortableExecutorInterface) {
+                $this->executor->abort();
+            }
             try {
                 if ($this->lock->isHeld()) {
                     $write(MigrationRunner::STATUS_FAILED, $message);

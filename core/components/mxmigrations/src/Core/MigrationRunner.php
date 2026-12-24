@@ -139,7 +139,7 @@ class MigrationRunner
 
         $result = [
             'dryRun' => $dryRun,
-            'warnings' => PlanReport::warnings($plan, $this->strictOrder, $allowOutOfOrder),
+            'warnings' => $this->warnings($plan, $allowOutOfOrder),
             'errors' => $errors,
             'renamed' => PlanReport::renamedLines($plan['renamed']),
             'executed' => [],
@@ -174,7 +174,7 @@ class MigrationRunner
             if ($errors) {
                 throw new PlanException(implode(PHP_EOL, $errors));
             }
-            $result['warnings'] = PlanReport::warnings($plan, $this->strictOrder, $allowOutOfOrder);
+            $result['warnings'] = $this->warnings($plan, $allowOutOfOrder);
             $result['renamed'] = PlanReport::renamedLines($plan['renamed']);
             /* Записи переносим сразу: правка файла под новым именем иначе сделала бы его
                неузнаваемым, и миграция выполнилась бы второй раз. */
@@ -249,6 +249,19 @@ class MigrationRunner
         if (!$this->lock->acquire()) {
             throw new \RuntimeException('Миграции уже выполняет другой процесс — прогон отменён.');
         }
+    }
+
+    /**
+     * @param array<string, mixed> $plan
+     *
+     * @return array<int, string>
+     */
+    private function warnings(array $plan, bool $allowOutOfOrder): array
+    {
+        return array_merge(
+            PlanReport::warnings($plan, $this->strictOrder, $allowOutOfOrder),
+            PlanReport::missing($plan)
+        );
     }
 
     /**

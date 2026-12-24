@@ -13,7 +13,8 @@
  *    она вызвала (установка пакета, процессор), попадают в вывод строкой `[WARN]`;
  *  - `all` — исключение в обоих случаях;
  *  - `off` — не следить.
- * Ожидаемую ошибку миграция подавляет явно: `@$modx->exec(…)`.
+ * Ожидаемую ошибку миграция подавляет явно: `@$modx->exec(…)`. Исключение, которое она
+ * перехватила сама, считается обработанным.
  */
 
 namespace MxMigrations\Platform\Pdo;
@@ -29,17 +30,13 @@ class SqlErrorWatch
 
     private const MAX_WARNINGS = 20;
 
-    /** Файлы xPDO любой линии: сам запрос отправляет он, а инициатор — кадр выше. Установщик
-        пакетов (`transport`) — исключение: он выполняет чужой код. */
-    private const XPDO = '~[/\\\\]xpdo[/\\\\](?!.*transport[/\\\\])~i';
-
-    /** Методы модели: `$product->save()` доходит до xPDO через переопределённый метод пакета. */
-    private const MODEL_CLASSES = ['xPDO', 'xPDOObject', 'xPDO\\xPDO', 'xPDO\\Om\\xPDOObject'];
-
     private \PDO $pdo;
     private string $mode;
     private bool $autoCreatesTables;
-    private string $migrationsDir = '';
+    /** @var array<int, string> каталоги, код которых считается кодом миграции */
+    private array $ownPaths;
+    /** @var array<int, string> */
+    private array $ownDirs = [];
     private int $reporting = 0;
     /** @var int|null */
     private $errorMode = null;
@@ -47,13 +44,19 @@ class SqlErrorWatch
     private $previous = null;
     /** @var array<int, string> */
     private array $warnings = [];
+    /** @var \Throwable|null первая ошибка, брошенная за время миграции */
+    private $first = null;
 
-    /** @param bool $autoCreatesTables настройка xPDO `auto_create_tables` */
-    public function __construct(\PDO $pdo, string $mode, bool $autoCreatesTables = false)
+    /**
+     * @param bool               $autoCreatesTables настройка xPDO `auto_create_tables`
+     * @param array<int, string> $ownPaths          каталоги кода, который пишут вместе с миграциями
+     */
+    public function __construct(\PDO $pdo, string $mode, bool $autoCreatesTables = false, array $ownPaths = [])
     {
         $this->pdo = $pdo;
         $this->autoCreatesTables = $autoCreatesTables;
         $this->mode = $mode;
+        $this->ownPaths = $ownPaths;
     }
 
     /**
@@ -66,31 +69,37 @@ class SqlErrorWatch
     public function during(string $migrationPath, callable $action)
     {
         $this->warnings = [];
+        $this->first = null;
         if ($this->mode === self::OFF) {
             return $action();
         }
 
-        $this->migrationsDir = (string)realpath(dirname($migrationPath));
+        $this->ownDirs = array_filter(array_map('realpath', array_merge([dirname($migrationPath)], $this->ownPaths)));
         $this->errorMode = (int)$this->pdo->getAttribute(\PDO::ATTR_ERRMODE);
-        if ($this->errorMode === \PDO::ERRMODE_SILENT) {
-            $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_WARNING);
-        }
+        /* И вместо исключений самого PDO: их проглотил бы xPDO::call(), а раннер не узнал бы. */
+        $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, \PDO::ERRMODE_WARNING);
         $this->reporting = error_reporting();
         error_reporting($this->reporting | E_WARNING);
         $this->previous = set_error_handler([$this, 'handle']);
         try {
             return $action();
         } finally {
-            restore_error_handler();
+            $this->checkIntact();
             error_reporting($this->reporting);
             $this->pdo->setAttribute(\PDO::ATTR_ERRMODE, $this->errorMode);
         }
     }
 
-    /** @return array<int, string> ошибки SQL вне кода миграции */
+    /** @return array<int, string> ошибки SQL вне кода миграции и сбои самого слежения */
     public function getWarnings(): array
     {
         return $this->warnings;
+    }
+
+    /** Первая ошибка SQL, о которой узнала миграция; она могла её обработать. */
+    public function getFirstError(): ?\Throwable
+    {
+        return $this->first;
     }
 
     /** @internal обработчик ошибок PHP */
@@ -110,88 +119,74 @@ class SqlErrorWatch
             return true;
         }
 
-        $trace = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS);
-        if ($this->isProbe($trace, $message)) {
+        $trace = new SqlTrace(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), $this->ownDirs);
+        if (strpos($message, 'SQLSTATE[42S02]') !== false && $trace->isTableProbe($this->autoCreatesTables)) {
             return true;
         }
-        [$origin, $originLine] = $this->origin($trace);
-        $text = (string)preg_replace('~^PDO(?:Statement)?::\w+\(\): ~', 'Ошибка SQL: ', $message);
-        if ($this->mode === self::ALL || $this->isMigrationCode($origin)) {
-            throw new SqlError($text . sprintf(' (%s:%d)', basename($origin), $originLine));
+        [$origin, $originLine] = $trace->origin();
+        $text = preg_replace('~^PDO(?:Statement)?::\w+\(\): ~', 'Ошибка SQL: ', $message)
+            . sprintf(' (%s:%d)', basename($origin), $originLine);
+        $isOwn = $trace->isOwn($origin);
+        if (!$isOwn) {
+            /* И в режиме `all`: чужой код может перехватить исключение и промолчать. */
+            $this->warn($text);
         }
-        if (count($this->warnings) < self::MAX_WARNINGS) {
-            $this->warnings[] = $text . sprintf(' (%s:%d)', basename($origin), $originLine);
+        if ($isOwn || $this->mode === self::ALL || $this->errorMode === \PDO::ERRMODE_EXCEPTION) {
+            $error = $trace->isSwallowedByXpdo() && ($isOwn || $this->mode === self::ALL)
+                ? new SqlErrorEscape($text)
+                : new SqlError($text);
+            $this->first = $this->first ?: $error;
+            throw $error;
         }
 
         return true;
     }
 
-    /**
-     * Собственная проверка xPDO «есть ли таблица»: ошибка для него — ожидаемый ответ, после
-     * которого он создаёт таблицу сам.
-     *
-     * @param array<int, array<string, mixed>> $trace
-     */
-    private function isProbe(array $trace, string $message): bool
+    /** Миграция могла отключить слежение: молчать об этом нельзя, сама миграция не ошибочна. */
+    private function checkIntact(): void
     {
-        if (strpos($message, 'SQLSTATE[42S02]') === false) {
+        $changed = [];
+        if ((int)$this->pdo->getAttribute(\PDO::ATTR_ERRMODE) !== \PDO::ERRMODE_WARNING) {
+            $changed[] = 'режим ошибок PDO';
+        }
+        if (!(error_reporting() & E_WARNING)) {
+            $changed[] = 'уровень error_reporting';
+        }
+        /* Чужие обработчики поверх нашего снимаются вместе с ним. */
+        $displaced = false;
+        while (($handler = $this->currentHandler()) !== null) {
+            restore_error_handler();
+            if ($handler === [$this, 'handle']) {
+                break;
+            }
+            $displaced = true;
+        }
+        if ($displaced || $handler === null) {
+            $changed[] = 'обработчик ошибок PHP';
+        }
+        if ($handler === null && $this->previous) {
+            set_error_handler($this->previous);
+        }
+        if ($changed) {
+            $this->warn('Во время миграции изменены: ' . implode(', ', $changed)
+                . '. Ошибки SQL после этого раннер мог не увидеть — проверьте результат или возвращайте прежние значения.');
+        }
+    }
+
+    private function currentHandler(): ?callable
+    {
+        $handler = set_error_handler(static function (): bool {
             return false;
-        }
-        foreach ($trace as $frame) {
-            $function = (string)($frame['function'] ?? '');
-            if ($function === 'createObjectContainer') {
-                return true;
-            }
-            if ($this->autoCreatesTables && in_array($function, ['_loadRows', 'save'], true)) {
-                return true;
-            }
-            $file = (string)($frame['file'] ?? '');
-            if ($file !== '' && $file !== __FILE__ && !preg_match(self::XPDO, $file)) {
-                return false;
-            }
-        }
+        });
+        restore_error_handler();
 
-        return false;
+        return $handler;
     }
 
-    /**
-     * Первый кадр вне xPDO и методов модели — тот, кто попросил выполнить запрос.
-     *
-     * @param array<int, array<string, mixed>> $trace
-     *
-     * @return array{0: string, 1: int}
-     */
-    private function origin(array $trace): array
+    private function warn(string $text): void
     {
-        foreach ($trace as $index => $frame) {
-            $file = (string)($frame['file'] ?? '');
-            if ($file === '' || $file === __FILE__) {
-                continue;
-            }
-            /* Следующий кадр описывает функцию, внутри которой сделан вызов. */
-            $caller = (string)($trace[$index + 1]['class'] ?? '');
-            if ($this->isMigrationCode($file) || (!preg_match(self::XPDO, $file) && !$this->isModel($caller))) {
-                return [$file, (int)($frame['line'] ?? 0)];
-            }
+        if (count($this->warnings) < self::MAX_WARNINGS) {
+            $this->warnings[] = $text;
         }
-
-        return ['', 0];
-    }
-
-    private function isModel(string $class): bool
-    {
-        foreach ($class === '' ? [] : self::MODEL_CLASSES as $model) {
-            if (is_a($class, $model, true)) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private function isMigrationCode(string $file): bool
-    {
-        return $file !== '' && $this->migrationsDir !== ''
-            && strpos((string)realpath($file), $this->migrationsDir . DIRECTORY_SEPARATOR) === 0;
     }
 }

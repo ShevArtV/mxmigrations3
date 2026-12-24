@@ -38,7 +38,8 @@ class MigrationInspector
         }
 
         $tokens = $this->significant($tokens);
-        [$returns, $bootstraps, $guard] = $this->walk($tokens);
+        [$returns, $bootstraps] = $this->walk($tokens);
+        $guard = ConsoleGuard::isPresent($tokens);
 
         if ($returns && $bootstraps) {
             return $this->result(self::KIND_UNKNOWN, $guard, 'файл и возвращает значение, и сам поднимает MODX '
@@ -87,11 +88,11 @@ class MigrationInspector
     /**
      * @param array<int, array{0: int|null, 1: string}> $tokens
      *
-     * @return array{0: bool, 1: bool, 2: bool} возвращает значение, поднимает MODX, проверяет PHP_SAPI
+     * @return array{0: bool, 1: bool} возвращает значение, поднимает MODX
      */
     private function walk(array $tokens): array
     {
-        $returns = $bootstraps = $guard = false;
+        $returns = $bootstraps = false;
         /* Стек открытых скобок: true — тело функции или класса. */
         $braces = [];
         $nested = 0;
@@ -122,9 +123,6 @@ class MigrationInspector
             }
 
             $name = strtolower(ltrim($text, '\\'));
-            if (($name === 'php_sapi' || $name === 'php_sapi_name') && !$this->isMember($previous) && $id !== T_CONSTANT_ENCAPSED_STRING) {
-                $guard = true;
-            }
             if ($nested > 0) {
                 continue;
             }
@@ -140,7 +138,7 @@ class MigrationInspector
             }
         }
 
-        return [$returns, $bootstraps, $guard];
+        return [$returns, $bootstraps];
     }
 
     /** @param array{0: int|null, 1: string} $previous */
