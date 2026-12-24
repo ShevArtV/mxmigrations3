@@ -1,0 +1,18 @@
+schema: spec-driven
+
+context: |
+  Language: ru
+  All artifacts must be written in ru.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Проект: пакет mxMigrations — консольный раннер и генератор миграций MODX.
+  Стек: MODX Revolution 3, PHP 8.2–8.4, xPDO, MySQL/MariaDB.
+  Вторая линия пакета живёт в соседнем репозитории, поведение линий одинаковое.
+
+rules:
+  proposal:
+    - Явно перечислить, что НЕ входит в change
+  specs:
+    - Каждый сценарий проверяем тестом; WHEN — конкретное состояние и действие, THEN — наблюдаемый результат
+  tasks:
+    - На каждый сценарий дельты — пункт с тестом, который его проверяет
+    - Последние пункты — changelog, версия, выпуск, openspec archive
