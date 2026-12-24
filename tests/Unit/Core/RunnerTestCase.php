@@ -3,6 +3,7 @@
 namespace MxMigrations\Tests\Unit\Core;
 
 use MxMigrations\Core\MigrationRunner;
+use MxMigrations\Core\RunPolicy;
 use MxMigrations\Tests\Fixtures\FakeExecutor;
 use MxMigrations\Tests\Fixtures\FakeJournal;
 use MxMigrations\Tests\Fixtures\FakeLock;
@@ -35,9 +36,18 @@ abstract class RunnerTestCase extends TestCase
         rmdir($this->dir);
     }
 
-    protected function runner(bool $strictOrder = false): MigrationRunner
+    /** @param array<string, mixed> $policy ключи раздела настроек строгости */
+    protected function runner(bool $strictOrder = false, array $policy = []): MigrationRunner
     {
-        return new MigrationRunner($this->dir, $this->journal, $this->executor, $this->lock, null, $strictOrder);
+        return new MigrationRunner(
+            $this->dir,
+            $this->journal,
+            $this->executor,
+            $this->lock,
+            null,
+            $strictOrder,
+            new RunPolicy($policy)
+        );
     }
 
     /** Миграция с уникальным содержимым и, при необходимости, аннотациями в шапке. */
