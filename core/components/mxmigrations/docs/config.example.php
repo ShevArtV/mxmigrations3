@@ -13,7 +13,7 @@ return [
     // Строгость. Здесь значения по умолчанию, ключи можно не указывать; описание — в README.
     'sql_errors' => 'direct',        // direct | all | off
     'legacy_web_guard' => 'require', // require | ignore
-    'rename_by_content' => 'missing', // missing | always | never
+    'rename_by_content' => 'always', // always | missing | never
     'unknown_rename' => 'error',     // error | run
     'journal_mismatch' => 'error',   // error | warn
     'legacy_timeout' => 3600,        // секунд, 0 — без ограничения

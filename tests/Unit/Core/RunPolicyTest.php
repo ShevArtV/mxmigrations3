@@ -16,7 +16,7 @@ final class RunPolicyTest extends TestCase
         self::assertTrue($policy->rejectsUnknownRename());
         self::assertTrue($policy->checksUser());
         self::assertTrue($policy->renamesByContent(false));
-        self::assertFalse($policy->renamesByContent(true));
+        self::assertTrue($policy->renamesByContent(true));
         self::assertSame(3600, $policy->getLegacyTimeout());
     }
 

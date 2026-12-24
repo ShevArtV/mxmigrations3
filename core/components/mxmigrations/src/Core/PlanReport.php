@@ -70,7 +70,10 @@ class PlanReport
         return array_map(static function (array $item): string {
             return $item['extra']
                 ? $item['file']->getName() . ' — лишний файл: старое имя уже заменено на ' . $item['record']->getName()
-                : $item['file']->getName() . ' — переименование ' . $item['record']->getName() . ', не выполняется';
+                : $item['file']->getName() . ' — переименование ' . $item['record']->getName() . ', не выполняется'
+                    . ($item['file']->getRenamedFrom() === null
+                        ? ' (содержимое совпадает; если это новая миграция — добавьте в неё любой комментарий)'
+                        : '');
         }, $renamed);
     }
 }

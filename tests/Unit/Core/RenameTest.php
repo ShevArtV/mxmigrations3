@@ -32,18 +32,34 @@ final class RenameTest extends RunnerTestCase
     }
 
     /** Рядом лежит старый файл: переименование это или новая миграция, решает человек. */
-    public function testCopyNextToAppliedFileIsRefused(): void
+    public function testCopyNextToAppliedFileCanBeRefused(): void
     {
         $this->applyOld('20260101_1000__old.php');
         copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
         $this->executor->executed = [];
 
-        $errors = $this->runner()->up(true)['errors'];
+        $strict = ['rename_by_content' => 'missing'];
+        $errors = $this->runner(false, $strict)->up(true)['errors'];
 
         self::assertCount(1, $errors);
         self::assertStringContainsString('@renamed-from 20260101_1000__old.php', $errors[0]);
         $this->expectException(PlanException::class);
-        $this->runner()->up();
+        $this->runner(false, $strict)->up();
+    }
+
+    /** Ветки слиты: рядом лежат прежнее и новое имя. Прогон идёт дальше, вторая копия не выполняется. */
+    public function testCopyNextToAppliedFileDoesNotStopTheRun(): void
+    {
+        $this->applyOld('20260101_1000__old.php');
+        copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
+        file_put_contents($this->dir . '/20260102_1000__next.php', "<?php\n// следующая\nreturn function (\$modx) {};\n");
+        $this->executor->executed = [];
+
+        $result = $this->runner()->up();
+
+        self::assertSame(['20260102_1000__next.php'], $this->executor->executed);
+        self::assertStringContainsString('добавьте в неё любой комментарий', $result['renamed'][0]);
+        self::assertSame([], $this->runner()->plan()['pending']);
     }
 
     public function testRenameByContentCanBeAlwaysAllowedOrForbidden(): void
