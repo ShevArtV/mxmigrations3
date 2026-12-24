@@ -1,31 +1,34 @@
 <?php
 
 use MxMigrations\Cli\Application;
+use MxMigrations\Cli\CommandLine;
+use MxMigrations\Cli\UsageException;
 use MxMigrations\Config\ProjectConfig;
+use MxMigrations\Core\PlanException;
 
 if (PHP_SAPI !== 'cli') {
-    header('HTTP/1.1 403 Forbidden');
-    exit('mxMigrations запускается только из CLI.');
+    if (!headers_sent()) {
+        header('HTTP/1.1 403 Forbidden');
+    }
+    echo 'mxMigrations запускается только из CLI: бинарём php, а не php-cgi.' . PHP_EOL;
+    exit(1);
 }
 
 require_once dirname(__DIR__) . '/autoload.php';
 
-$arguments = array_slice($argv, 1);
-$configPath = getenv('MXMIGRATIONS_CONFIG') ?: '';
-foreach ($arguments as $index => $argument) {
-    if (strpos($argument, '--config=') === 0) {
-        $configPath = substr($argument, strlen('--config='));
-        unset($arguments[$index]);
-    }
-}
-if ($configPath === '') {
-    fwrite(STDERR, 'Укажите --config=/path/to/migrations.php или MXMIGRATIONS_CONFIG.' . PHP_EOL);
-    exit(1);
-}
-
 try {
-    exit((new Application(ProjectConfig::fromFile($configPath)))->run(array_values($arguments)));
+    $line = new CommandLine(array_slice($argv, 1));
+    $help = $line->getHelp();
+    if ($help !== null) {
+        echo $help;
+        exit(0);
+    }
+    $configPath = $line->get('config') ?? (string)getenv('MXMIGRATIONS_CONFIG');
+    if ($configPath === '') {
+        throw new UsageException('Укажите --config=/path/to/migrations.php или MXMIGRATIONS_CONFIG.');
+    }
+    exit((new Application(ProjectConfig::fromFile($configPath)))->execute($line));
 } catch (Throwable $e) {
     fwrite(STDERR, 'Ошибка: ' . $e->getMessage() . PHP_EOL);
-    exit(1);
+    exit($e instanceof PlanException || $e instanceof InvalidArgumentException ? 2 : 1);
 }

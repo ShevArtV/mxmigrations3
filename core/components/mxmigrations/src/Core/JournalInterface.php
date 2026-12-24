@@ -15,15 +15,15 @@ namespace MxMigrations\Core;
 interface JournalInterface
 {
     /**
-     * Создаёт таблицу журнала, если её ещё нет.
+     * Создаёт таблицу журнала или добавляет недостающие колонки.
      *
-     * Вызывается перед любой операцией: журнал не может быть заведён миграцией,
-     * иначе получится курица и яйцо.
+     * Вызывается перед записью: журнал не может быть заведён миграцией, иначе получится
+     * курица и яйцо. Команды просмотра таблицу не создают.
      */
     public function ensureTable(): void;
 
     /**
-     * @return array<string, MigrationRecord> Ключ — имя миграции.
+     * @return array<string, MigrationRecord> Ключ — имя миграции; пусто, если таблицы ещё нет.
      */
     public function all(): array;
 
@@ -31,8 +31,12 @@ interface JournalInterface
 
     /**
      * Переименовать запись (призрак переименования), сохранив статус и время применения.
+     * Старое имя остаётся в записи как прежнее.
+     *
+     * @param string      $note     примечание в вывод записи
+     * @param string|null $checksum сумма файла под новым именем; null — не менять
      *
      * @throws \RuntimeException если записи нет или новое имя уже занято
      */
-    public function rename(string $from, string $to, string $note = ''): void;
+    public function rename(string $from, string $to, string $note = '', ?string $checksum = null): void;
 }

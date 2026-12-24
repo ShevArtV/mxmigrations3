@@ -60,4 +60,3 @@ final class ProjectConfigTest extends TestCase
         new ProjectConfig($this->base(['order' => 'whatever']), '/tmp');
     }
 }
-

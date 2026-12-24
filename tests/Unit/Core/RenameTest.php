@@ -5,6 +5,7 @@
 namespace MxMigrations\Tests\Unit\Core;
 
 use MxMigrations\Core\MigrationRecord;
+use MxMigrations\Core\PlanException;
 
 final class RenameTest extends RunnerTestCase
 {
@@ -26,21 +27,50 @@ final class RenameTest extends RunnerTestCase
         $plan = $this->runner()->plan();
         self::assertSame([], $plan['pending']);
         self::assertSame([], $plan['missing'], 'призрак учтён как переименование, а не как пропажа');
-        self::assertCount(1, $plan['renamed']);
+        self::assertSame([], $plan['renamed'], 'запись уже перенесена на новое имя');
+        self::assertSame(['20260101_1000__new.php'], array_keys($this->journal->records));
     }
 
-    /** Выкладка `protect`: старый файл остался рядом с новым — всё равно переименование. */
-    public function testRenameIsRecognizedWhenOldFileRemainsOnDisk(): void
+    /** Рядом лежит старый файл: переименование это или новая миграция, решает человек. */
+    public function testCopyNextToAppliedFileCanBeRefused(): void
     {
         $this->applyOld('20260101_1000__old.php');
         copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
         $this->executor->executed = [];
 
+        $strict = ['rename_by_content' => 'missing'];
+        $errors = $this->runner(false, $strict)->up(true)['errors'];
+
+        self::assertCount(1, $errors);
+        self::assertStringContainsString('@renamed-from 20260101_1000__old.php', $errors[0]);
+        $this->expectException(PlanException::class);
+        $this->runner(false, $strict)->up();
+    }
+
+    /** Ветки слиты: рядом лежат прежнее и новое имя. Прогон идёт дальше, вторая копия не выполняется. */
+    public function testCopyNextToAppliedFileDoesNotStopTheRun(): void
+    {
+        $this->applyOld('20260101_1000__old.php');
+        copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
+        file_put_contents($this->dir . '/20260102_1000__next.php', "<?php\n// следующая\nreturn function (\$modx) {};\n");
+        $this->executor->executed = [];
+
         $result = $this->runner()->up();
 
-        self::assertSame([], $this->executor->executed);
-        self::assertSame([], $result['errors']);
-        self::assertCount(1, $result['renamed']);
+        self::assertSame(['20260102_1000__next.php'], $this->executor->executed);
+        self::assertStringContainsString('добавьте в неё любой комментарий', $result['renamed'][0]);
+        self::assertSame([], $this->runner()->plan()['pending']);
+    }
+
+    public function testRenameByContentCanBeAlwaysAllowedOrForbidden(): void
+    {
+        $this->applyOld('20260101_1000__old.php');
+        copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
+        self::assertCount(1, $this->runner(false, ['rename_by_content' => 'always'])->plan()['renamed']);
+
+        unlink($this->dir . '/20260101_1000__old.php');
+        self::assertCount(1, $this->runner()->plan()['renamed']);
+        self::assertCount(1, $this->runner(false, ['rename_by_content' => 'never'])->plan()['errors']);
     }
 
     /** Одинаковый checksum у нескольких неприменённых файлов — дубликаты: отказ, ни один не выполнен. */
@@ -48,7 +78,7 @@ final class RenameTest extends RunnerTestCase
     {
         file_put_contents($this->dir . '/20260101_1000__old.php', self::BODY);
         file_put_contents($this->dir . '/20260101_1000__new.php', self::BODY);
-        file_put_contents($this->dir . '/20260102_1000__other.php', "<?php\n// другая\n");
+        file_put_contents($this->dir . '/20260102_1000__other.php', "<?php\n// другая\nreturn function (\$modx) {};\n");
 
         $dry = $this->runner()->up(true);
         self::assertCount(1, $dry['errors']);
@@ -68,7 +98,7 @@ final class RenameTest extends RunnerTestCase
     public function testDifferentContentIsNotMistakenForRename(): void
     {
         $this->applyOld('20260101_1000__old.php');
-        file_put_contents($this->dir . '/20260102_1000__fresh.php', "<?php\n// другое\n");
+        file_put_contents($this->dir . '/20260102_1000__fresh.php', "<?php\n// другое\nreturn function (\$modx) {};\n");
         $this->executor->executed = [];
 
         $this->runner()->up();
@@ -76,17 +106,16 @@ final class RenameTest extends RunnerTestCase
         self::assertSame(['20260102_1000__fresh.php'], $this->executor->executed);
     }
 
-    /** Пустые файлы под распознавание не подпадают: это не переименование. */
+    /** Пустой файл — недописанная миграция, а не переименование и не дубликат. */
     public function testEmptyFilesAreNeverRenames(): void
     {
         file_put_contents($this->dir . '/20260101_1000__a.php', '');
-        $this->runner()->up();
         file_put_contents($this->dir . '/20260102_1000__b.php', '');
-        $this->executor->executed = [];
 
-        $this->runner()->up();
+        $plan = $this->runner()->plan();
 
-        self::assertSame(['20260102_1000__b.php'], $this->executor->executed);
+        self::assertSame([], $plan['renamed']);
+        self::assertCount(2, $plan['errors'], 'по ошибке «не возвращает функцию» на файл');
     }
 
     /** Метка `@renamed-from` работает и когда содержимое при переименовании менялось. */
@@ -110,8 +139,10 @@ final class RenameTest extends RunnerTestCase
     public function testRenameWithContentChangeWithoutMarkerIsNotRecognized(): void
     {
         $this->applyOld('20260101_1000__old.php');
+        $this->write('20260101_0900__kept.php');
+        $this->runner()->up();
         unlink($this->dir . '/20260101_1000__old.php');
-        file_put_contents($this->dir . '/20260101_1000__new.php', "<?php\n// иное\n");
+        file_put_contents($this->dir . '/20260101_1000__new.php', "<?php\n// иное\nreturn function (\$modx) {};\n");
         $this->executor->executed = [];
 
         $this->runner()->up();
@@ -165,11 +196,12 @@ final class RenameTest extends RunnerTestCase
         $this->applyOld('20260101_1000__old.php');
         copy($this->dir . '/20260101_1000__old.php', $this->dir . '/20260101_1000__new.php');
 
-        $dry = $this->runner()->cleanGhosts(false);
+        $always = ['rename_by_content' => 'always'];
+        $dry = $this->runner(false, $always)->cleanGhosts(false);
         self::assertTrue($dry['renamed'][0]['fileRemains']);
         self::assertSame(['20260101_1000__old.php'], $dry['extra']);
 
-        $this->runner()->cleanGhosts(true);
+        $this->runner(false, $always)->cleanGhosts(true);
         $this->executor->executed = [];
 
         $plan = $this->runner()->plan();

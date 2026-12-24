@@ -34,22 +34,22 @@ class PlanReport
     }
 
     /**
-     * Предупреждения о порядке: миграция применяется, но на сервере, поднятом с нуля,
+     * Предупреждения плана и порядка: миграция применяется, но на сервере, поднятом с нуля,
      * она встанет по метке, то есть в другое место очереди.
      *
      * @param array<string, mixed> $plan
      *
      * @return array<int, string>
      */
-    public static function orderWarnings(array $plan, bool $strictOrder, bool $allowOutOfOrder): array
+    public static function warnings(array $plan, bool $strictOrder, bool $allowOutOfOrder): array
     {
         if (!$plan['outOfOrder'] || ($strictOrder && !$allowOutOfOrder)) {
-            return [];
+            return $plan['warnings'];
         }
 
-        return ['Миграции с меткой раньше уже применённых: ' . self::names($plan['outOfOrder'])
+        return array_merge($plan['warnings'], ['Миграции с меткой раньше уже применённых: ' . self::names($plan['outOfOrder'])
             . '. Они применятся сейчас, а на сервере, поднятом с нуля, выполнятся в порядке меток; '
-            . 'если порядок важен, укажите @depends.'];
+            . 'если порядок важен, укажите @depends.']);
     }
 
     /** @param array<int, MigrationFile> $files */
@@ -70,7 +70,10 @@ class PlanReport
         return array_map(static function (array $item): string {
             return $item['extra']
                 ? $item['file']->getName() . ' — лишний файл: старое имя уже заменено на ' . $item['record']->getName()
-                : $item['file']->getName() . ' — переименование ' . $item['record']->getName() . ', не выполняется';
+                : $item['file']->getName() . ' — переименование ' . $item['record']->getName() . ', не выполняется'
+                    . ($item['file']->getRenamedFrom() === null
+                        ? ' (содержимое совпадает; если это новая миграция — добавьте в неё любой комментарий)'
+                        : '');
         }, $renamed);
     }
 }

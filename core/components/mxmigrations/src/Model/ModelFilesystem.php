@@ -29,20 +29,20 @@ final class ModelFilesystem
     public function apply(string $currentDir, string $builtDir, callable $managed): void
     {
         $built = $this->files($builtDir);
-        foreach ($this->files($currentDir) as $relative => $path) {
-            if (!isset($built[$relative]) && $managed($relative, $path, null) && !@unlink($path)) {
-                throw new \RuntimeException('Не удалось удалить старый файл модели: ' . $path);
-            }
-        }
+        $current = $this->files($currentDir);
+        $replacement = new FileReplacement($currentDir);
         foreach ($built as $relative => $path) {
-            $target = rtrim($currentDir, '/\\') . '/' . $relative;
-            if (is_file($target) && !$managed($relative, $target, $path)) { continue; }
-            $dir = dirname($target);
-            if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
-                throw new \RuntimeException('Не удалось создать каталог: ' . $dir);
+            if (!isset($current[$relative]) || ($managed($relative, $current[$relative], $path)
+                && file_get_contents($path) !== file_get_contents($current[$relative]))) {
+                $replacement->write($relative, $path);
             }
-            if (!@copy($path, $target)) { throw new \RuntimeException('Не удалось записать файл модели: ' . $target); }
         }
+        foreach ($current as $relative => $path) {
+            if (!isset($built[$relative]) && $managed($relative, $path, null)) {
+                $replacement->remove($relative);
+            }
+        }
+        $replacement->commit();
     }
 
     public function normalize(string $dir): void

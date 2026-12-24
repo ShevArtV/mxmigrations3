@@ -4,8 +4,7 @@
  * Запись журнала миграций.
  *
  * Неизменяемый объект. Журнал в основном дописывается; единственная правка записи —
- * смена имени (`JournalInterface::rename`) у призрака переименования, остальные поля
- * применённой миграции не меняются.
+ * смена имени (`JournalInterface::rename`) у призрака переименования.
  */
 
 namespace MxMigrations\Core;
@@ -22,7 +21,10 @@ class MigrationRecord
     private string $appliedBy;
     private int $duration;
     private string $output;
+    /** @var array<int, string> */
+    private array $previousNames;
 
+    /** @param array<int, string> $previousNames прежние имена файла, от старого к новому */
     public function __construct(
         string $name,
         string $checksum,
@@ -30,7 +32,8 @@ class MigrationRecord
         int $appliedAt,
         string $appliedBy = '',
         int $duration = 0,
-        string $output = ''
+        string $output = '',
+        array $previousNames = []
     ) {
         $this->name = $name;
         $this->checksum = $checksum;
@@ -39,6 +42,7 @@ class MigrationRecord
         $this->appliedBy = $appliedBy;
         $this->duration = $duration;
         $this->output = $output;
+        $this->previousNames = $previousNames;
     }
 
     /**
@@ -53,7 +57,8 @@ class MigrationRecord
             (int)($row['applied_at'] ?? 0),
             (string)($row['applied_by'] ?? ''),
             (int)($row['duration'] ?? 0),
-            (string)($row['output'] ?? '')
+            (string)($row['output'] ?? ''),
+            array_values(array_filter(explode("\n", (string)($row['previous_names'] ?? '')), 'strlen'))
         );
     }
 
@@ -106,5 +111,41 @@ class MigrationRecord
     public function getOutput(): string
     {
         return $this->output;
+    }
+
+    /**
+     * Прежние имена миграции: из журнала и из заметок, которые оставляли версии до 1.3/2.3.
+     *
+     * @return array<int, string>
+     */
+    public function getPreviousNames(): array
+    {
+        $names = $this->previousNames;
+        if (preg_match_all('~^' . preg_quote(RenameDetector::NOTE_PREFIX, '~') . '(\S+)~m', $this->output, $match)) {
+            $names = array_merge($names, $match[1]);
+        }
+
+        return array_values(array_unique($names));
+    }
+
+    /** Миграция считается применённой: выполнена или помечена без выполнения. */
+    public function isDone(): bool
+    {
+        return !in_array($this->status, [MigrationRunner::STATUS_FAILED, MigrationRunner::STATUS_STARTED], true);
+    }
+
+    /** Копия записи с другими статусом, суммой и примечанием в конце вывода. */
+    public function amended(string $status, string $checksum, string $note): self
+    {
+        return new self(
+            $this->name,
+            $checksum,
+            $status,
+            $this->appliedAt,
+            $this->appliedBy,
+            $this->duration,
+            trim($this->output . PHP_EOL . $note),
+            $this->previousNames
+        );
     }
 }

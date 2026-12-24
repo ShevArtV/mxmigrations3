@@ -30,7 +30,7 @@ class FakeJournal implements JournalInterface
         $this->records[$record->getName()] = $record;
     }
 
-    public function rename(string $from, string $to, string $note = ''): void
+    public function rename(string $from, string $to, string $note = '', ?string $checksum = null): void
     {
         if (!isset($this->records[$from]) || isset($this->records[$to])) {
             throw new \RuntimeException('rename: нет записи или имя занято');
@@ -39,12 +39,13 @@ class FakeJournal implements JournalInterface
         unset($this->records[$from]);
         $this->records[$to] = new MigrationRecord(
             $to,
-            $old->getChecksum(),
+            $checksum ?? $old->getChecksum(),
             $old->getStatus(),
             $old->getAppliedAt(),
             $old->getAppliedBy(),
             $old->getDuration(),
-            trim($old->getOutput() . "\n" . $note)
+            trim($old->getOutput() . "\n" . $note),
+            array_merge($old->getPreviousNames(), [$from])
         );
     }
 }

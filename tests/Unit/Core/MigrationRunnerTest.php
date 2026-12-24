@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 use MxMigrations\Core\MigrationFile;
 use MxMigrations\Core\MigrationRecord;
 use MxMigrations\Core\MigrationRunner;
+use MxMigrations\Core\PlanException;
 use MxMigrations\Tests\Fixtures\FakeExecutor;
 use MxMigrations\Tests\Fixtures\FakeJournal;
 use MxMigrations\Tests\Fixtures\FakeLock;
@@ -86,58 +87,55 @@ class MigrationRunnerTest extends TestCase
 
     public function testBaselineMarksWithoutExecuting(): void
     {
-        $this->write('add_legacy.php', '<?php return function ($modx) {};');
+        $this->write('20260101_1000__add.php', '<?php return function ($modx) {};');
 
         $marked = $this->runner()->baseline('deploy');
 
-        self::assertSame(['add_legacy.php'], $marked);
+        self::assertSame(['20260101_1000__add.php'], $marked);
         self::assertSame([], $this->executor->executed);
-        self::assertSame(MigrationRunner::STATUS_BASELINE, $this->journal->records['add_legacy.php']->getStatus());
+        self::assertSame(MigrationRunner::STATUS_BASELINE, $this->journal->records['20260101_1000__add.php']->getStatus());
         self::assertSame([], $this->runner()->plan()['pending'], 'после baseline миграция не ждёт применения');
     }
 
-    public function testDriftBlocksUpUnlessIgnored(): void
+    public function testDriftBlocksUpUntilAcceptedByName(): void
     {
         $this->write('20260101_1000__a.php', '<?php return function ($modx) {};');
+        $this->write('20260101_1100__b.php', '<?php return function ($modx) { /* б */ };');
         $this->runner()->up();
         $this->write('20260101_1000__a.php', '<?php return function ($modx) { /* правка */ };');
-
-        $plan = $this->runner()->plan();
-        self::assertCount(1, $plan['drifted']);
+        $this->write('20260101_1100__b.php', '<?php return function ($modx) { /* правка б */ };');
+        self::assertCount(2, $this->runner()->plan()['drifted']);
 
         try {
             $this->runner()->up();
             self::fail('up обязан отказаться работать при расхождении checksum');
-        } catch (\RuntimeException $e) {
-            self::assertStringContainsString('изменены после применения', $e->getMessage());
+        } catch (PlanException $e) {
+            self::assertMatchesRegularExpression(
+                '~^Применённые миграции изменены после применения: (.*)\. Верните~',
+                $e->getMessage(),
+                'эту строку разбирают скрипты выкладки'
+            );
         }
 
+        $editor = $this->runner()->editor();
+        self::assertSame(['20260101_1000__a.php'], $editor->accept(['20260101_1000__a.php'], 'deploy', false));
+        self::assertCount(2, $this->runner()->plan()['drifted'], 'предпросмотр журнал не трогает');
+
         $this->executor->executed = [];
-        $result = $this->runner()->up(false, true);
-        self::assertSame([], $this->executor->executed, 'изменённая миграция остаётся применённой, а не переигрывается');
-        self::assertSame(['20260101_1000__a.php'], $result['accepted']);
-        self::assertSame(
-            [],
-            $this->runner()->plan()['drifted'],
-            '--ignore-checksum принимает новое содержимое как эталон, иначе флаг нужен был бы каждый раз'
-        );
-        self::assertSame(
-            MigrationRunner::STATUS_APPLIED,
-            $this->journal->records['20260101_1000__a.php']->getStatus(),
-            'принятие правки не меняет статус миграции'
-        );
+        $editor->accept(['20260101_1000__a.php'], 'deploy', true);
+        self::assertSame([], $this->executor->executed, 'миграция остаётся применённой, а не переигрывается');
+        self::assertSame(MigrationRunner::STATUS_APPLIED, $this->journal->records['20260101_1000__a.php']->getStatus());
+        $drifted = $this->runner()->plan()['drifted'];
+        self::assertCount(1, $drifted, 'вторая правка принята не была');
+        self::assertSame('20260101_1100__b.php', $drifted[0]['file']->getName());
     }
 
-    public function testDryRunDoesNotAcceptDrift(): void
+    public function testAcceptingEverythingAtOnceIsRefused(): void
     {
-        $this->write('20260101_1000__a.php', '<?php return function ($modx) {};');
-        $this->runner()->up();
-        $this->write('20260101_1000__a.php', '<?php return function ($modx) { /* правка */ };');
+        $this->expectException(PlanException::class);
+        $this->expectExceptionMessageMatches('~journal:accept~');
 
-        $result = $this->runner()->up(true, true);
-
-        self::assertSame(['20260101_1000__a.php'], $result['accepted'], 'dry-run показывает, что будет принято');
-        self::assertCount(1, $this->runner()->plan()['drifted'], 'но журнал не трогает');
+        $this->runner()->up(false, true);
     }
 
     public function testFailedMigrationStopsRunAndStaysPending(): void
