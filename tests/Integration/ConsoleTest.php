@@ -99,8 +99,9 @@ final class ConsoleTest extends CliTestCase
             . " удалён намеренно — journal:clean 20260101_0001__a.php --apply\n",
             $this->mx('journal:clean')[1]
         );
-        self::assertStringStartsWith(
-            "[REMOVED] 20260101_0001__a.php — запись убрана из журнала\n",
+        self::assertSame(
+            "[REMOVED] 20260101_0001__a.php — запись убрана из журнала\n"
+            . "Сухой прогон: журнал не изменён. Для записи добавьте --apply.\n",
             $this->mx('journal:clean', '20260101_0001__a.php')[1]
         );
 
