@@ -80,6 +80,61 @@ final class ConsoleTest extends CliTestCase
         self::assertStringContainsString('До неё применены: 20260101_0001__a.php', $result[2]);
     }
 
+    /** Вывод целиком: каждая строка — на своей строке и с именем там, где его ждут. */
+    public function testOutputLinesAreComplete(): void
+    {
+        $gone = $this->migration('20260101_0001__a.php', '');
+        $this->migration('20260101_0002__b.php', 'echo 1;');
+        $this->assertCode(0, $this->mx('up'));
+        unlink($gone);
+        $this->migration('20260101_0002__b.php', 'echo 2;');
+
+        self::assertStringEndsWith(
+            "\n[DRIFTED] 20260101_0002__b.php — файл изменён после применения\n"
+            . "[MISSING] 20260101_0001__a.php — запись есть, файла нет\n",
+            $this->mx('status')[1]
+        );
+        self::assertStringContainsString(
+            '[MISSING] 20260101_0001__a.php — файла нет, переименование не распознано (нужен @renamed-from);'
+            . " удалён намеренно — journal:clean 20260101_0001__a.php --apply\n",
+            $this->mx('journal:clean')[1]
+        );
+        self::assertStringStartsWith(
+            "[REMOVED] 20260101_0001__a.php — запись убрана из журнала\n",
+            $this->mx('journal:clean', '20260101_0001__a.php')[1]
+        );
+
+        $this->phpOptions = ['-d', 'disable_functions=posix_geteuid'];
+        self::assertSame(
+            '[WARN] Пользователь не проверен: в PHP нет расширения posix. Запускайте раннер от владельца core/cache;'
+            . " убрать предупреждение — check_user => false в конфиге.\n",
+            $this->mx('status')[2]
+        );
+    }
+
+    public function testRunWithoutConfig(): void
+    {
+        [$code, $out, $err] = $this->bare('status');
+        self::assertSame([2, ''], [$code, $out]);
+        self::assertSame("Ошибка: Укажите --config=/path/to/migrations.php или MXMIGRATIONS_CONFIG.\n", $err);
+
+        [$code, $out, $err] = $this->bare('help');
+        self::assertSame([0, ''], [$code, $err]);
+        self::assertStringContainsString('journal:clean', $out);
+    }
+
+    /** Запуск без --config и без MXMIGRATIONS_CONFIG. */
+    private function bare(string $command): array
+    {
+        $bin = getenv('MXMIGRATIONS_TEST_BIN')
+            ?: dirname(__DIR__, 2) . '/core/components/mxmigrations/bin/mxmigrations.php';
+        exec('env -u MXMIGRATIONS_CONFIG ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($bin) . ' '
+            . escapeshellarg($command) . ' >' . escapeshellarg($this->dir . '/out')
+            . ' 2>' . escapeshellarg($this->dir . '/err'), $unused, $code);
+
+        return [$code, (string)file_get_contents($this->dir . '/out'), (string)file_get_contents($this->dir . '/err')];
+    }
+
     public function testUserErrorStopsTheRun(): void
     {
         $this->migration('20260101_0001__a.php', 'trigger_error("не нашли поле", E_USER_ERROR);' . $this->mark('after'));
