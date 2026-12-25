@@ -79,10 +79,12 @@ final class SqlErrorWatchTest extends TestCase
     public function testForeignCodeIsWarnedInDirectAndStoppedInAll(): void
     {
         $direct = $this->watch(SqlErrorWatch::DIRECT);
+        error_clear_last();
         $direct->during($this->foreign(), function (): void {
             $this->pdo->query(self::SEVERAL);
             $this->pdo->exec('DELETE FROM nope');
         });
+        self::assertNull(error_get_last(), 'PHP не должен показывать ту же ошибку вторым предупреждением.');
         self::assertCount(2, $direct->getWarnings());
         self::assertStringStartsWith('Несколько запросов', $direct->getWarnings()[0]);
         self::assertStringStartsWith('Ошибка SQL: SQLSTATE', $direct->getWarnings()[1]);
@@ -192,8 +194,11 @@ final class SqlErrorWatchTest extends TestCase
         self::assertSame($own, $watch->during(__FILE__, function (): string {
             return get_class($this->pdo->query('SELECT 1'));
         }));
-        self::assertCount(1, $watch->getWarnings());
-        self::assertStringContainsString('со своим классом запросов', $watch->getWarnings()[0]);
+        self::assertSame(
+            ['Соединение MODX постоянное или со своим классом запросов: несколько запросов в одном вызове'
+                . ' раннер не заметит — отправляйте их по одному.'],
+            $watch->getWarnings()
+        );
         self::assertSame($own, $this->pdo->getAttribute(\PDO::ATTR_STATEMENT_CLASS)[0]);
     }
 

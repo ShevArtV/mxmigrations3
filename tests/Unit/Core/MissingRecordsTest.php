@@ -41,6 +41,12 @@ final class MissingRecordsTest extends RunnerTestCase
         self::assertSame([self::SECOND], array_keys($this->journal->records));
     }
 
+    public function testForgetReturnsEveryRemovedName(): void
+    {
+        self::assertSame([self::FIRST, self::SECOND], $this->runner()->editor()->forget([self::FIRST, self::SECOND], true));
+        self::assertSame([], $this->journal->records);
+    }
+
     public function testRecordWithFileIsNotForgotten(): void
     {
         $this->write(self::FIRST);

@@ -103,11 +103,15 @@ final class SqlStatementsTest extends TestCase
     /** Значения в мегабайты: предел шагов PCRE не должен прятать второй запрос. */
     public function testHugeValue(): void
     {
-        $limit = ini_get('pcre.backtrack_limit');
+        /* Своё значение: прежние вызовы могли уже оставить чужой предел. */
+        $limit = '900000';
+        $previous = (string)ini_set('pcre.backtrack_limit', $limit);
         $sql = "INSERT INTO t VALUES ('" . str_repeat("a\\'b;", 1100000) . "')";
 
         self::assertFalse(SqlStatements::isMultiple($sql));
         self::assertTrue(SqlStatements::isMultiple($sql . '; DO 1'));
-        self::assertSame($limit, ini_get('pcre.backtrack_limit'));
+        $left = ini_get('pcre.backtrack_limit');
+        ini_set('pcre.backtrack_limit', $previous);
+        self::assertSame($limit, $left);
     }
 }
