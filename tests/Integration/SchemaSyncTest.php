@@ -199,13 +199,18 @@ final class SchemaSyncTest extends CliTestCase
 
         return [
             'type' => $meta['dbtype'],
-            /* Ширину целых сервер приписывает сам. */
-            'precision' => isset($meta['precision']) ? (string)$meta['precision'] : (strpos($meta['dbtype'], 'int') !== false ? $real['precision'] : ''),
+            'precision' => $this->isWidthHidden($meta, $real) ? $real['precision'] : (string)($meta['precision'] ?? ''),
             'unsigned' => stripos($meta['attributes'] ?? '', 'unsigned') !== false,
             'null' => filter_var($meta['null'], FILTER_VALIDATE_BOOLEAN),
             'default' => $this->value(isset($meta['default']) ? (string)$meta['default'] : null),
             'on update' => stripos(($meta['extra'] ?? '') . ($meta['attributes'] ?? ''), 'on update') !== false,
         ];
+    }
+
+    /** Ширину целых сервер приписывает сам, а MySQL 8.0.19 и новее — не показывает. */
+    private function isWidthHidden(array $meta, array $real): bool
+    {
+        return strpos($meta['dbtype'], 'int') !== false && (!isset($meta['precision']) || $real['precision'] === '');
     }
 
     private function value(?string $value): ?string

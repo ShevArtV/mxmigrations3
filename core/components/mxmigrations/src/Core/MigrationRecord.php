@@ -58,7 +58,7 @@ class MigrationRecord
             (string)($row['applied_by'] ?? ''),
             (int)($row['duration'] ?? 0),
             (string)($row['output'] ?? ''),
-            array_values(array_filter(explode("\n", (string)($row['previous_names'] ?? '')), 'strlen'))
+            array_values(array_diff(explode("\n", (string)($row['previous_names'] ?? '')), ['']))
         );
     }
 

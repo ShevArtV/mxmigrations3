@@ -17,7 +17,7 @@ final class FileTemplate
         }
 
         preg_match_all('~\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}~', $template, $matches);
-        $placeholders = array_values(array_unique($matches[1] ?? []));
+        $placeholders = array_values(array_unique($matches[1]));
 
         foreach ($placeholders as $name) {
             if (!array_key_exists($name, $data)) {
@@ -25,7 +25,7 @@ final class FileTemplate
             }
         }
         foreach (array_keys($data) as $name) {
-            if (!is_string($name) || !in_array($name, $placeholders, true)) {
+            if (!in_array($name, $placeholders, true)) {
                 throw new \InvalidArgumentException('Лишний плейсхолдер «' . $name . '» для шаблона ' . $path);
             }
         }

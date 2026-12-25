@@ -65,8 +65,16 @@ class JournalCommands
         return $this->done();
     }
 
-    public function clean(): int
+    /** @param array<int, string> $names записи без файла; пусто — переименования и обзор */
+    public function clean(array $names): int
     {
+        if ($names) {
+            foreach ($this->runner->editor()->forget($names, $this->apply) as $name) {
+                echo '[REMOVED] ' . $name . ' — запись убрана из журнала' . PHP_EOL;
+            }
+
+            return $this->done();
+        }
         $result = $this->runner->cleanGhosts($this->apply, $this->appliedBy);
         foreach ($result['renamed'] as $pair) {
             echo ($this->apply ? '[RENAMED] ' : '[GHOST] ') . $pair['from'] . ' -> ' . $pair['to']
@@ -76,7 +84,8 @@ class JournalCommands
             echo '[EXTRA] ' . $name . ' — лишний файл, удалите его из каталога миграций' . PHP_EOL;
         }
         foreach ($result['unmatched'] as $name) {
-            echo '[MISSING] ' . $name . ' — файла нет, переименование не распознано (нужен @renamed-from)' . PHP_EOL;
+            echo '[MISSING] ' . $name . ' — файла нет, переименование не распознано (нужен @renamed-from);'
+                . ' удалён намеренно — journal:clean ' . $name . ' --apply' . PHP_EOL;
         }
         if (!$result['renamed'] && !$result['extra'] && !$result['unmatched']) {
             echo 'Призраков нет.' . PHP_EOL;

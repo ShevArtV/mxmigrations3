@@ -30,6 +30,7 @@ final class SqlColumnDefinitionTest extends TestCase
             'обратная черта' => ["VARCHAR(20) DEFAULT 'a\\' not null' COMMENT \"x\"", ['default' => "a' not null"] + $string],
             'пустая строка' => ["varchar(20) not null default ''", ['default' => '', 'null' => 'false'] + $string],
             'NULL' => ['VARCHAR(20) DEFAULT NULL', $string],
+            'NULL при NOT NULL' => ['VARCHAR(20) NOT NULL DEFAULT NULL', ['null' => 'false'] + $string],
             'перечисление' => ["ENUM('a)','not null') NOT NULL", ['dbtype' => 'enum', 'precision' => "'a)','not null'", 'phptype' => 'string', 'null' => 'false']],
             'выражение' => ['CHAR(36) DEFAULT (lower(uuid())) NOT NULL', ['dbtype' => 'char', 'precision' => '36', 'phptype' => 'string', 'null' => 'false']],
             'беззнаковый' => ['int(10)unsigned NOT NULL DEFAULT -1', ['dbtype' => 'int', 'precision' => '10', 'attributes' => 'unsigned', 'phptype' => 'integer', 'null' => 'false', 'default' => '-1']],

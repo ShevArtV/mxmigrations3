@@ -2,7 +2,7 @@
 
 /**
  * Решения человека о записях журнала: пометить без выполнения, принять изменённый файл,
- * закрыть прерванную миграцию. Код миграций здесь не выполняется.
+ * закрыть прерванную миграцию, убрать запись без файла. Код миграций здесь не выполняется.
  *
  * Каждое действие сначала можно посмотреть: без `$apply` журнал не меняется.
  */
@@ -105,6 +105,29 @@ class JournalEditor
                     $drifted[$name]['file']->getChecksum(),
                     'Изменение файла принято без выполнения (journal:accept) ' . $this->signature($appliedBy)
                 ));
+            }
+
+            return $names;
+        });
+    }
+
+    /**
+     * Убирает записи о миграциях, файлов которых в каталоге больше нет.
+     *
+     * @param array<int, string> $names
+     *
+     * @return array<int, string> убранные имена
+     */
+    public function forget(array $names, bool $apply): array
+    {
+        return $this->locked($apply, function () use ($names, $apply): array {
+            $names = $this->normalize($names);
+            $missing = array_map(static function (MigrationRecord $record): string {
+                return $record->getName();
+            }, ($this->planner)()['missing']);
+            $this->assertKnown($names, $missing, 'Среди записей без файла нет миграций');
+            foreach ($apply ? $names : [] as $name) {
+                $this->journal->delete($name);
             }
 
             return $names;

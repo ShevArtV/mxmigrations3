@@ -23,7 +23,13 @@ class ColumnTemplates extends TemplateGroup
         $row = $run('SHOW FULL COLUMNS FROM `' . $source . '` WHERE Field = ' . $modx->quote($column))
             ->fetch(PDO::FETCH_ASSOC);
 
-        return $row ? array_intersect_key($row, array_flip(['Type', 'Collation', 'Null', 'Default', 'Extra', 'Comment'])) : null;
+        if (!$row) {
+            return null;
+        }
+        /* Для временной таблицы MySQL 8 вместо пустого Extra возвращает NULL. */
+        $row['Extra'] = in_array($row['Extra'], [null, 'NULL'], true) ? '' : $row['Extra'];
+
+        return array_intersect_key($row, array_flip(['Type', 'Collation', 'Null', 'Default', 'Extra', 'Comment']));
     };
     $show = static function (array $state): string {
         $parts = [];
@@ -72,12 +78,12 @@ PHP;
         /* TIMESTAMP без NULL старые серверы создают как NOT NULL — вопреки остальным типам. */
         $isImplicit = $definition->getType() === 'timestamp' && !$definition->has('null');
 
-        return ['definition' => $this->literal(trim(implode(' ', array_filter([
+        return ['definition' => $this->literal(trim(implode(' ', array_diff([
             $definition->getTypeSql(),
             $isImplicit ? 'NULL' : '',
             $definition->getOptionsSql(),
             $definition->getPositionSql(),
-        ], 'strlen'))))];
+        ], ['']))))];
     }
 
     /**

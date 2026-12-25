@@ -30,6 +30,11 @@ class FakeJournal implements JournalInterface
         $this->records[$record->getName()] = $record;
     }
 
+    public function delete(string $name): void
+    {
+        unset($this->records[$name]);
+    }
+
     public function rename(string $from, string $to, string $note = '', ?string $checksum = null): void
     {
         if (!isset($this->records[$from]) || isset($this->records[$to])) {

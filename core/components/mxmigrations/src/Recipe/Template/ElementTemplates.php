@@ -50,14 +50,14 @@ class ElementTemplates extends TemplateGroup
 return function ({{modx}} $modx): void {
     $prefix = (string)$modx->getOption('table_prefix', null, 'modx_');
 
-    /* Проверяйте результат каждой операции: MODX о неудаче не кричит, а возвращает false.
+    /* Проверяйте ответ save() и remove(): если объект не прошёл проверку или отказал плагин,
+       MODX только возвращает false. Ошибки SQL нет, и раннер сочтёт миграцию выполненной.
 
-       if ($modx->exec('UPDATE …') === false) {
-           throw new RuntimeException('Не обновилась таблица …');
-       }
        if (!$object->save()) {
            throw new RuntimeException('Не сохранился …');
        }
+
+       Ошибку SQL раннер заметит сам. Каждый запрос — отдельным вызовом query() или prepare().
 
        exit, die и незакрытая транзакция останавливают прогон как ошибка. Печать попадает
        в колонку output журнала. */

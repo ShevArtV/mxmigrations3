@@ -7,6 +7,8 @@
     "php": ">=8.1"
   },
   "require-dev": {
+    "modx/revolution": "^3.0",
+    "phpstan/phpstan": "^2.1",
     "phpunit/phpunit": "^9.6"
   },
   "autoload": {
@@ -20,7 +22,9 @@
     }
   },
   "scripts": {
-    "test": "phpunit"
+    "test": "phpunit",
+    "analyse": "phpstan analyse --no-progress --memory-limit=2G",
+    "check": ["@test", "@analyse"]
   },
   "config": {
     "platform": {

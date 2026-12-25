@@ -68,6 +68,15 @@ final class RecipeTest extends CliTestCase
         self::assertSame(['NO', '0'], [$this->column('flag')['Null'], $this->column('flag')['Default']]);
     }
 
+    /** Проба осталась от прерванной миграции в том же соединении: рецепт начинает с чистой. */
+    public function testLeftoverProbeDoesNotBreakRecipe(): void
+    {
+        $this->migration('20250101_0001__probe.php', '$modx->exec("CREATE TEMPORARY TABLE mxm_probe (z INT)");');
+        $this->recipe('add-column', ['column' => 'flag', 'type' => 'VARCHAR(5) NULL']);
+
+        self::assertSame('varchar(5)', $this->column('flag')['Type']);
+    }
+
     public function testDropColumn(): void
     {
         $this->recipe('drop-column', ['column' => 'name']);

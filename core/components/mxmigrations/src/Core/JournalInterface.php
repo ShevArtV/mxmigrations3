@@ -29,6 +29,9 @@ interface JournalInterface
 
     public function record(MigrationRecord $record): void;
 
+    /** Удалить запись: раннер забудет, что миграция применялась. */
+    public function delete(string $name): void;
+
     /**
      * Переименовать запись (призрак переименования), сохранив статус и время применения.
      * Старое имя остаётся в записи как прежнее.

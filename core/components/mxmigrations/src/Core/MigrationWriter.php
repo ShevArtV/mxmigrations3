@@ -33,9 +33,6 @@ class MigrationWriter
     /** Метка времени в имени файла: `YYYYMMDD_HHMM`. */
     public const LABEL_FORMAT = 'Ymd_Hi';
 
-    /** Имя файла новой конвенции: метка, два подчёркивания, слаг. */
-    private const NAME_PATTERN = '~^(\d{8}_\d{4})__~';
-
     /** Допустимый слаг: только то, что одинаково читается на любой файловой системе. */
     private const SLUG_PATTERN = '~^[a-z0-9_]+$~';
 
@@ -145,86 +142,5 @@ class MigrationWriter
         }
 
         return $path;
-    }
-
-    /**
-     * Дописать операцию в тело уже созданной миграции.
-     *
-     * Единица миграции — одна причина изменения, а не одно изменение базы: `20260806_2100`
-     * правит и тип колонки, и индекс, потому что обе правки нашлись одной сверкой. Собрать
-     * такое в один файл должно быть проще, чем копировать блок руками.
-     *
-     * Операции разделяются комментарием, а `use` из нового тела переносятся в шапку файла,
-     * если их там ещё нет.
-     *
-     * @throws \RuntimeException если файл не найден или его тело не разобрать
-     */
-    public function append(string $path, string $body, string $comment = ''): string
-    {
-        $target = @file_get_contents($path);
-        if ($target === false) {
-            throw new \RuntimeException('Не удалось прочитать миграцию: ' . $path);
-        }
-
-        $operation = $this->extractOperation($body);
-        $closing = strrpos($target, '};');
-        if ($closing === false) {
-            throw new \RuntimeException(
-                'В ' . basename($path) . ' не найдено тело `return function (\\MODX\\Revolution\\modX $modx): void { … };`'
-                . ' — допишите операцию руками.'
-            );
-        }
-
-        $divider = $comment !== '' ? '    // --- ' . $comment . ' ---' . "\n" : '';
-        $merged = substr($target, 0, $closing) . "\n" . $divider . $operation . "\n" . substr($target, $closing);
-        $merged = $this->mergeUseStatements($merged, $body);
-
-        if (@file_put_contents($path, $merged) === false) {
-            throw new \RuntimeException('Не удалось записать миграцию: ' . $path);
-        }
-
-        return $path;
-    }
-
-    /**
-     * Тело функции из сгенерированного файла — без обёртки `return function … {};`.
-     */
-    private function extractOperation(string $body): string
-    {
-        $start = strpos($body, "void {\n");
-        $end = strrpos($body, '};');
-
-        if ($start === false || $end === false || $end <= $start) {
-            throw new \RuntimeException('Сгенерированное тело не разобрать — рецепт вернул неожиданный вид.');
-        }
-
-        $start += strlen("void {\n");
-
-        return rtrim(substr($body, $start, $end - $start), "\n");
-    }
-
-    /**
-     * Перенести `use` из нового тела в шапку целевого файла, не плодя дубликаты.
-     */
-    private function mergeUseStatements(string $target, string $body): string
-    {
-        if (!preg_match_all('~^use [^;]+;$~m', $body, $matches)) {
-            return $target;
-        }
-
-        $missing = array_values(array_filter($matches[0], static function (string $use) use ($target): bool {
-            return strpos($target, $use) === false;
-        }));
-
-        if (!$missing) {
-            return $target;
-        }
-
-        $anchor = strpos($target, 'return function');
-        if ($anchor === false) {
-            return $target;
-        }
-
-        return substr($target, 0, $anchor) . implode("\n", $missing) . "\n\n" . substr($target, $anchor);
     }
 }

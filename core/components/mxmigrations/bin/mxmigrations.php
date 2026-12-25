@@ -1,10 +1,9 @@
 <?php
 
-use MxMigrations\Cli\Application;
-use MxMigrations\Cli\CommandLine;
-use MxMigrations\Cli\UsageException;
-use MxMigrations\Config\ProjectConfig;
-use MxMigrations\Core\PlanException;
+/*
+ * Файл понятен и старому PHP: иначе вместо причины человек увидит ошибку синтаксиса.
+ * Всё остальное — в MxMigrations\Cli\Console.
+ */
 
 if (PHP_SAPI !== 'cli') {
     if (!headers_sent()) {
@@ -14,21 +13,12 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 
-require_once dirname(__DIR__) . '/autoload.php';
-
-try {
-    $line = new CommandLine(array_slice($argv, 1));
-    $help = $line->getHelp();
-    if ($help !== null) {
-        echo $help;
-        exit(0);
-    }
-    $configPath = $line->get('config') ?? (string)getenv('MXMIGRATIONS_CONFIG');
-    if ($configPath === '') {
-        throw new UsageException('Укажите --config=/path/to/migrations.php или MXMIGRATIONS_CONFIG.');
-    }
-    exit((new Application(ProjectConfig::fromFile($configPath)))->execute($line));
-} catch (Throwable $e) {
-    fwrite(STDERR, 'Ошибка: ' . $e->getMessage() . PHP_EOL);
-    exit($e instanceof PlanException || $e instanceof InvalidArgumentException ? 2 : 1);
+if (PHP_VERSION_ID < 80100) {
+    fwrite(STDERR, 'Ошибка: mxMigrations нужен PHP 8.1 или новее, а запущен ' . PHP_VERSION
+        . ' (' . PHP_BINARY . '). Вызовите раннер бинарём той версии, на которой работает сайт.' . PHP_EOL);
+    exit(2);
 }
+
+require_once dirname(dirname(__FILE__)) . '/autoload.php';
+
+exit(call_user_func(array('MxMigrations\\Cli\\Console', 'run'), array_slice($argv, 1)));

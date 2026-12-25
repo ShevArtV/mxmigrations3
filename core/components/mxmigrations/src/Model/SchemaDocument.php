@@ -192,11 +192,7 @@ final class SchemaDocument
     /** @return array<int, \DOMElement> */
     private function objects(): array
     {
-        $objects = [];
-        foreach ($this->document->getElementsByTagName('object') as $object) {
-            if ($object instanceof \DOMElement) { $objects[] = $object; }
-        }
-        return $objects;
+        return iterator_to_array($this->document->getElementsByTagName('object'), false);
     }
 
     private function object(string $class): \DOMElement

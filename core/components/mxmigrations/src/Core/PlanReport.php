@@ -65,11 +65,23 @@ class PlanReport
             return [];
         }
 
-        return ['В журнале есть миграции, файлов которых нет: '
-            . implode(', ', array_map(static function (MigrationRecord $record): string {
-                return $record->getName();
-            }, $plan['missing']))
-            . '. Верните файлы; если они удалены намеренно — уберите записи командой journal:clean.'];
+        $names = self::recordNames($plan['missing']);
+
+        return ['В журнале есть миграции, файлов которых нет: ' . implode(', ', $names)
+            . '. Верните файлы; если они удалены намеренно — уберите записи командой journal:clean '
+            . implode(' ', $names) . ' --apply'];
+    }
+
+    /**
+     * @param array<int, MigrationRecord> $records
+     *
+     * @return array<int, string>
+     */
+    public static function recordNames(array $records): array
+    {
+        return array_map(static function (MigrationRecord $record): string {
+            return $record->getName();
+        }, $records);
     }
 
     /** @param array<int, MigrationFile> $files */

@@ -17,19 +17,22 @@ class UserCheck
     /**
      * @param string   $core каталог core; владелец — у его cache, а пока кэша нет — у него самого
      * @param int|null $uid пользователь процесса; null — определить
+     *
+     * @return string|null предупреждение, если проверить нельзя
      */
-    public static function assert(string $core, ?int $uid = null): void
+    public static function assert(string $core, ?int $uid = null): ?string
     {
         if ($uid === null) {
             if (!function_exists('posix_geteuid')) {
-                return;
+                return 'Пользователь не проверен: в PHP нет расширения posix. Запускайте раннер от владельца core/cache;'
+                    . ' убрать предупреждение — check_user => false в конфиге.';
             }
             $uid = posix_geteuid();
         }
         $dir = is_dir($core . '/cache') ? $core . '/cache' : $core;
         $owner = is_dir($dir) ? @fileowner($dir) : false;
         if ($owner === false || $owner === $uid) {
-            return;
+            return null;
         }
 
         throw new UsageException(sprintf(

@@ -41,6 +41,25 @@ class BuiltinTemplatesTest extends TestCase
         $this->assertStringContainsString('эталон структуры базы проекта', $body);
     }
 
+    public function testListsIgnoreSpacesAndEmptyItems(): void
+    {
+        $body = (new BuiltinTemplates())->render('drop-settings', 'x.php', ['keys' => ' a , ,b,a,']);
+
+        self::assertStringContainsString("[\n        'a',\n        'b',\n    ]", $body);
+    }
+
+    /**
+     * @testWith ["int  not null", "int not null"]
+     *           ["timestamp", "timestamp NULL"]
+     *           ["varchar(10) null after id", "varchar(10) null after id"]
+     */
+    public function testColumnDefinitionIsWrittenWithoutExtraSpaces(string $type, string $expected): void
+    {
+        $body = (new BuiltinTemplates())->render('add-column', 'x.php', ['table' => 't', 'column' => 'c', 'type' => $type]);
+
+        self::assertStringContainsString('$definition = ' . var_export($expected, true) . ';', $body);
+    }
+
     /** @return array<string, array{0: string, 1: array<string, mixed>}> */
     public function recipes(): array
     {
