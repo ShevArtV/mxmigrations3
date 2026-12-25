@@ -59,4 +59,13 @@ final class MissingRecordsTest extends RunnerTestCase
         }
         self::assertCount(2, $this->journal->records);
     }
+
+    /** Строка журнала прежних версий — без previous_names. */
+    public function testPreviousNamesAreReadFromTheJournalRow(): void
+    {
+        $row = ['name' => 'b.php', 'previous_names' => "a.php\n\nold.php\n"];
+
+        self::assertSame(['a.php', 'old.php'], MigrationRecord::fromArray($row)->getPreviousNames());
+        self::assertSame([], MigrationRecord::fromArray(['name' => 'b.php'])->getPreviousNames());
+    }
 }
