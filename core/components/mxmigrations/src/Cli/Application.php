@@ -83,7 +83,7 @@ final class Application
             case 'baseline':
                 return $this->journalCommands($line)->baseline($names, $line->has('failed'));
             case 'journal:clean':
-                return $this->journalCommands($line)->clean();
+                return $this->journalCommands($line)->clean($names);
             case 'journal:accept':
                 return $this->journalCommands($line)->accept($names);
             case 'journal:resolve':
@@ -140,7 +140,10 @@ final class Application
     private function checkUser(CommandLine $line, Site $site): void
     {
         if ($this->config->getPolicy()->checksUser() && !$line->has('allow-any-user')) {
-            UserCheck::assert($site->corePath());
+            $warning = UserCheck::assert($site->corePath());
+            if ($warning !== null) {
+                fwrite(STDERR, '[WARN] ' . $warning . PHP_EOL);
+            }
         }
     }
 

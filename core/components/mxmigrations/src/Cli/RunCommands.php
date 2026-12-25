@@ -29,6 +29,12 @@ class RunCommands
         foreach (['pending', 'drifted', 'missing', 'outOfOrder', 'renamed', 'interrupted', 'applied'] as $group) {
             echo $group . ': ' . count($plan[$group]) . PHP_EOL;
         }
+        foreach ($plan['drifted'] as $item) {
+            echo '[DRIFTED] ' . $item['record']->getName() . ' — файл изменён после применения' . PHP_EOL;
+        }
+        foreach (PlanReport::recordNames($plan['missing']) as $name) {
+            echo '[MISSING] ' . $name . ' — запись есть, файла нет' . PHP_EOL;
+        }
         foreach (PlanReport::warnings($plan, $this->strictOrder, false) as $warning) {
             echo '[WARN] ' . $warning . PHP_EOL;
         }

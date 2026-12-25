@@ -99,6 +99,11 @@ class JournalStore implements JournalInterface
         }
     }
 
+    public function delete(string $name): void
+    {
+        $this->pdo->prepare('DELETE FROM ' . $this->table . ' WHERE `name` = ?')->execute([$name]);
+    }
+
     public function rename(string $from, string $to, string $note = '', ?string $checksum = null): void
     {
         $record = $this->all()[$from] ?? null;

@@ -22,6 +22,8 @@ abstract class CliTestCase extends TestCase
     protected string $prefix;
     /** @var array<string, mixed> */
     protected array $config = [];
+    /** @var array<int, string> ключи PHP, с которыми запускается раннер */
+    protected array $phpOptions = [];
 
     protected function setUp(): void
     {
@@ -77,7 +79,7 @@ abstract class CliTestCase extends TestCase
         file_put_contents($config, '<?php return ' . var_export($this->config, true) . ';');
         $bin = getenv('MXMIGRATIONS_TEST_BIN')
             ?: dirname(__DIR__, 2) . '/core/components/mxmigrations/bin/mxmigrations.php';
-        $command = array_merge(['timeout', '30', PHP_BINARY, $bin], $arguments, ['--config=' . $config]);
+        $command = array_merge(['timeout', '30', PHP_BINARY], $this->phpOptions, [$bin], $arguments, ['--config=' . $config]);
         $process = proc_open(
             implode(' ', array_map('escapeshellarg', $command)),
             [['file', '/dev/null', 'r'], ['file', $this->dir . '/out', 'w'], ['file', $this->dir . '/err', 'w']],
@@ -133,6 +135,12 @@ abstract class CliTestCase extends TestCase
         return is_file($this->dir . '/marks') ? (array)file($this->dir . '/marks', FILE_IGNORE_NEW_LINES) : [];
     }
 
+    /** @return array<string, string> доступ к базе MODX */
+    protected function databaseConfig(): array
+    {
+        return array_combine(['dsn', 'username', 'password'], array_slice((array)self::$database, 0, 3));
+    }
+
     /** @return array{0: \PDO, 1: string} */
     private function connect(string $root): array
     {
@@ -149,6 +157,11 @@ abstract class CliTestCase extends TestCase
             new \PDO($loaded[0], $loaded[1], $loaded[2], [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION]),
             $loaded[3],
         ];
+    }
+
+    protected function reconnect(): \PDO
+    {
+        return $this->connect($this->config['modx_root'])[0];
     }
 
     private function dropTables(): void

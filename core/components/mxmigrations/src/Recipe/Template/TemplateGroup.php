@@ -95,7 +95,7 @@ PHP;
     {
         $value = $params[$key] ?? null;
         if (is_string($value)) {
-            $value = array_values(array_filter(array_map('trim', explode(',', $value)), 'strlen'));
+            $value = array_values(array_diff(array_map('trim', explode(',', $value)), ['']));
         }
         if (!is_array($value) || !$value) {
             throw new \InvalidArgumentException("Для этого рецепта нужен ключ --{$key}=…: {$hint}.");

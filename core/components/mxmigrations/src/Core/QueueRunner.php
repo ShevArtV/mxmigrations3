@@ -42,11 +42,31 @@ class QueueRunner
      *     failed: array{name: string, error: string}|null,
      *     skipped: array<int, string>
      * }
+     *
+     * @throws \RuntimeException прогон не может продолжаться; уже применённые миграции названы в тексте
      */
     public function run(array $queue, string $appliedBy): array
     {
         $result = ['executed' => [], 'failed' => null, 'skipped' => []];
+        try {
+            $this->process($queue, $appliedBy, $result);
+        } catch (\Throwable $e) {
+            if (!$result['executed']) {
+                throw $e;
+            }
+            throw new \RuntimeException($e->getMessage() . PHP_EOL . 'До неё применены: '
+                . implode(', ', array_column($result['executed'], 'name')), 0, $e);
+        }
 
+        return $result;
+    }
+
+    /**
+     * @param array<int, MigrationFile> $queue
+     * @param array<string, mixed>      $result пополняется по ходу: при обрыве видно, что успели
+     */
+    private function process(array $queue, string $appliedBy, array &$result): void
+    {
         foreach ($queue as $file) {
             if ($result['failed'] !== null) {
                 $result['skipped'][] = $file->getName();
@@ -97,8 +117,6 @@ class QueueRunner
                 'output' => $output,
             ];
         }
-
-        return $result;
     }
 
     private function clean(string $output): string

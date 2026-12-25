@@ -63,7 +63,7 @@ final class SchemaIndexes
             foreach ($this->children($index, ['column']) as $node) {
                 if ($node->getAttribute('key') === $column) {
                     $index->removeChild($node);
-                    if (!$this->children($index, ['column'])) {
+                    if ($index->getElementsByTagName('column')->length === 0) {
                         $this->object->removeChild($index);
                     }
                 }
